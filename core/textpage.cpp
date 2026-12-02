@@ -653,6 +653,16 @@ static int stringLengthAdaptedWithHyphen(const QString &str, TextEntity::List::C
         return len - 2;
     }
 
+    if (str.endsWith(QLatin1Char('\n')) && len >= 2) {
+        // NFKC maps full-width punctuation to ASCII; inspect the original glyph
+        // so Chinese line breaks still remain optional during search.
+        const QString original = it->text();
+        const ushort last = original.at(original.size() - 2).unicode();
+        if (last == 0x00ad || last == 0x2010 || last == 0x2011)
+            return len - 2;
+        if ((last >= 0x2e80 && last <= 0x9fff) || (last >= 0xac00 && last <= 0xd7af) || (last >= 0xf900 && last <= 0xfaff) || (last >= 0xff01 && last <= 0xff60))
+            return len - 1;
+    }
     return len;
 }
 
@@ -693,9 +703,10 @@ RegularAreaRect *TextPagePrivate::findTextInternalForward(int searchID, const QS
 
     while (it != end) {
         const TextEntity &curEntity = *it;
-        const QString &str = curEntity.text().normalized(QString::NormalizationForm_KC);
-        const int strLen = str.length();
+        QString str = curEntity.text().normalized(QString::NormalizationForm_KC);
         const int adjustedLen = stringLengthAdaptedWithHyphen(str, it, m_words.constEnd());
+        str.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        const int strLen = str.length();
         // adjustedLen <= strLen
 
         if (offset >= strLen) {
@@ -802,9 +813,10 @@ RegularAreaRect *TextPagePrivate::findTextInternalBackward(int searchID, const Q
         }
 
         const TextEntity &curEntity = *it;
-        const QString &str = curEntity.text().normalized(QString::NormalizationForm_KC);
-        const int strLen = str.length();
+        QString str = curEntity.text().normalized(QString::NormalizationForm_KC);
         const int adjustedLen = stringLengthAdaptedWithHyphen(str, it, m_words.constEnd());
+        str.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        const int strLen = str.length();
         // adjustedLen <= strLen
 
         if (offset <= 0) {
@@ -915,6 +927,8 @@ QString TextPage::text(const RegularAreaRect *area, TextAreaInclusionBehaviour b
             ret += it->text();
         }
     }
+    if (area && ret.endsWith(QLatin1Char('\n')))
+        ret.chop(1);
     return ret;
 }
 
@@ -1571,7 +1585,7 @@ static RegionTextList XYCutForBoundingBoxes(const QList<WordWithCharacters> &wor
 /**
  * Add spaces in between words in a line. It reuses the pointers passed in tree and might add new ones. You will need to take care of deleting them if needed
  */
-TextEntity::List addNecessarySpace(RegionTextList tree, int pageWidth, int pageHeight)
+TextEntity::List addNecessarySpace(RegionTextList tree, int pageWidth, int pageHeight, bool preserveLineBreaks)
 {
     /**
      * 1. Call makeAndSortLines before adding spaces in between words in a line
@@ -1622,6 +1636,10 @@ TextEntity::List addNecessarySpace(RegionTextList tree, int pageWidth, int pageH
         res.reserve(res.length() + counter);
 
         for (const QPair<WordsWithCharacters, QRect> &sortedLine : std::as_const(sortedLines)) {
+            if (preserveLineBreaks && !res.isEmpty()) {
+                const TextEntity last = res.takeLast();
+                res.append(TextEntity(last.text() + QLatin1Char('\n'), last.area()));
+            }
             for (const WordWithCharacters &word : sortedLine.first) {
                 res += word.characters;
             }
@@ -1650,6 +1668,7 @@ void TextPagePrivate::correctTextOrder()
      * Construct words from characters
      */
     QList<WordWithCharacters> wordsWithCharacters;
+    const bool preserveLineBreaks = !m_wordCharacters.isEmpty();
     if (m_wordCharacters.isEmpty()) {
         TextEntity::List characters = m_words;
         removeSpace(characters);
@@ -1676,7 +1695,7 @@ void TextPagePrivate::correctTextOrder()
     /**
      * Add spaces to the word
      */
-    const auto listOfCharacters = addNecessarySpace(std::move(tree), pageWidth, pageHeight);
+    const auto listOfCharacters = addNecessarySpace(std::move(tree), pageWidth, pageHeight, preserveLineBreaks);
 
     setWordList(listOfCharacters);
 }

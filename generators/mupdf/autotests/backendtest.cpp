@@ -4,6 +4,10 @@
 #include <QSignalSpy>
 #include <QElapsedTimer>
 #include <QPainter>
+#include <QPdfWriter>
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -47,6 +51,227 @@ private Q_SLOTS:
         pdf_drop_document(ctx, doc);
         fz_drop_context(ctx);
     }
+    void compressedPageOperations_data()
+    {
+        QTest::addColumn<QString>("encoding");
+        QTest::addColumn<QString>("operation");
+        for (const auto &encoding : {"predictor", "jpeg", "embedded-font"})
+            for (const auto &operation : {"combine", "insert", "append", "duplicate"})
+                QTest::newRow(qPrintable(QStringLiteral("%1-%2").arg(encoding, operation))) << QString::fromLatin1(encoding) << QString::fromLatin1(operation);
+    }
+
+    void compressedPageOperations()
+    {
+        QFETCH(QString, encoding);
+        QFETCH(QString, operation);
+        const QString input = m_directory.filePath(encoding + QStringLiteral(".pdf"));
+        const QString output = m_directory.filePath(encoding + QLatin1Char('-') + operation + QStringLiteral(".pdf"));
+        if (encoding == QLatin1String("embedded-font")) {
+            QPdfWriter writer(input);
+            writer.setResolution(72);
+            QPainter painter(&writer);
+            painter.setFont(QFont(QStringLiteral("Arial"), 24));
+            painter.drawText(80, 120, QStringLiteral("Compression test: embedded font 12345"));
+            QVERIFY(writer.newPage());
+            painter.drawText(80, 120, QStringLiteral("Second page: shared font 67890"));
+        } else {
+            QImage image(1024, 1024, QImage::Format_RGB888);
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    image.setPixelColor(x, y, QColor((x / 8) % 256, (y / 8) % 256, ((x + y) / 16) % 256));
+            QByteArray encoded, filter;
+            if (encoding == QLatin1String("jpeg")) {
+                QBuffer buffer(&encoded);
+                QVERIFY(buffer.open(QIODevice::WriteOnly));
+                QVERIFY(image.save(&buffer, "JPEG", 85));
+                filter = "/Filter /DCTDecode";
+            } else {
+                QByteArray rows;
+                for (int y = 0; y < image.height(); ++y) {
+                    rows.append(char(0)); // PNG None row, with PDF predictor parameters.
+                    rows.append(reinterpret_cast<const char *>(image.constScanLine(y)), image.width() * 3);
+                }
+                encoded = qCompress(rows, 9).mid(4);
+                filter = "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 1024 >>";
+            }
+            const QByteArray content = qCompress("q 240 0 0 240 30 30 cm /Im0 Do Q BT /F0 12 Tf 30 285 Td (Compression test 12345) Tj ET\n", 9).mid(4);
+            const QList<QByteArray> objects{
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /XObject << /Im0 4 0 R >> /Font << /F0 6 0 R >> >> /Contents 5 0 R >>",
+                "<< /Type /XObject /Subtype /Image /Width 1024 /Height 1024 /ColorSpace /DeviceRGB /BitsPerComponent 8 " + filter + " /Length " + QByteArray::number(encoded.size()) + " >>\nstream\n" + encoded + "\nendstream",
+                "<< /Filter /FlateDecode /Length " + QByteArray::number(content.size()) + " >>\nstream\n" + content + "\nendstream",
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /XObject << /Im0 4 0 R >> /Font << /F0 6 0 R >> >> /Contents 5 0 R >>"};
+            QByteArray pdf("%PDF-1.4\n");
+            QList<int> offsets;
+            for (int i = 0; i < objects.size(); ++i) {
+                offsets.append(pdf.size());
+                pdf += QByteArray::number(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
+            }
+            const int xref = pdf.size();
+            pdf += "xref\n0 8\n0000000000 65535 f \n";
+            for (int offset : offsets)
+                pdf += QByteArray::number(offset).rightJustified(10, '0') + " 00000 n \n";
+            pdf += "trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n" + QByteArray::number(xref) + "\n%%EOF\n";
+            QFile file(input);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(pdf), pdf.size());
+        }
+
+        // Compare the actual encoded image/font payloads AND decoding parameters.
+        // Equal rendering alone would miss an unwanted JPEG decode/re-encode.
+        auto payloads = [](const QString &path) {
+            QList<QByteArray> result;
+            auto *ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+            auto *doc = pdf_open_document(ctx, path.toUtf8().constData());
+            for (int n = 1; n < pdf_xref_len(ctx, doc); ++n) {
+                auto *obj = pdf_new_indirect(ctx, doc, n, 0);
+                if (pdf_is_stream(ctx, obj) && (pdf_name_eq(ctx, pdf_dict_get(ctx, obj, PDF_NAME(Subtype)), PDF_NAME(Image)) || pdf_dict_get(ctx, obj, PDF_NAME(Length1)))) {
+                    auto *buffer = pdf_load_raw_stream(ctx, obj);
+                    unsigned char *bytes = nullptr;
+                    const size_t size = fz_buffer_storage(ctx, buffer, &bytes);
+                    QByteArray signature = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char *>(bytes), size), QCryptographicHash::Sha256);
+                    for (auto *key : {PDF_NAME(Filter), PDF_NAME(DecodeParms)}) {
+                        char local[1024]; size_t length;
+                        char *value = pdf_sprint_obj(ctx, local, sizeof(local), &length, pdf_dict_get(ctx, obj, key), 1, 0);
+                        signature += QByteArray(value, length);
+                        if (value != local) fz_free(ctx, value);
+                    }
+                    result.append(signature);
+                    fz_drop_buffer(ctx, buffer);
+                }
+                pdf_drop_obj(ctx, obj);
+            }
+            pdf_drop_document(ctx, doc);
+            fz_drop_context(ctx);
+            return result;
+        };
+        auto pageTexts = [](const QString &path) {
+            QList<QByteArray> result;
+            auto *ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+            auto *doc = pdf_open_document(ctx, path.toUtf8().constData());
+            for (int page = 0; page < pdf_count_pages(ctx, doc); ++page) {
+                auto *buffer = fz_new_buffer_from_page_number(ctx, reinterpret_cast<fz_document *>(doc), page, nullptr);
+                unsigned char *bytes = nullptr;
+                const size_t length = fz_buffer_storage(ctx, buffer, &bytes);
+                result.append(QByteArray(reinterpret_cast<const char *>(bytes), length));
+                fz_drop_buffer(ctx, buffer);
+            }
+            pdf_drop_document(ctx, doc);
+            fz_drop_context(ctx);
+            return result;
+        };
+        const auto originalTexts = pageTexts(input);
+        QVERIFY(!originalTexts.first().trimmed().isEmpty());
+        const auto originalPayloads = payloads(input);
+        QVERIFY(!originalPayloads.isEmpty());
+        MuPDFGenerator backend(nullptr, {});
+        QList<Okular::Page *> pages;
+        QCOMPARE(backend.loadDocumentWithPassword(input, pages, {}), Okular::Document::OpenSuccess);
+        const QList<QImage> reference{backend.renderToImage(0, 144, true), backend.renderToImage(1, 144, true)};
+        QVERIFY(!reference[0].isNull());
+        QString error;
+        QList<int> expected{0, 1};
+        if (operation == QLatin1String("combine")) {
+            QVERIFY2(backend.combinePdfFiles({input, input}, output, true, &error), qPrintable(error));
+            expected = {0, 1, 0, 1};
+        } else {
+            if (operation == QLatin1String("append")) {
+                QList<Okular::Page *> added; QList<quint64> ids;
+                QVERIFY2(backend.appendPdfFileInDocument(input, true, &added, &ids, &error), qPrintable(error));
+                pages += added;
+                expected = {0, 1, 0, 1};
+            } else {
+                Okular::Page *added = nullptr; quint64 id;
+                const bool ok = operation == QLatin1String("insert")
+                    ? backend.insertPdfPageInDocument(0, input, 1, true, &added, &id, &error)
+                    : backend.duplicatePageInDocument(0, true, &added, &id, &error);
+                QVERIFY2(ok, qPrintable(error));
+                pages.append(added);
+                expected = {0, 0, 1};
+            }
+            QVERIFY2(backend.save(output, Okular::SaveInterface::SaveChanges, &error), qPrintable(error));
+        }
+        qDeleteAll(pages);
+        const qint64 sourceSize = QFileInfo(input).size(), outputSize = QFileInfo(output).size();
+        qInfo() << encoding << operation << "input bytes" << sourceSize << "output bytes" << outputSize;
+        // Two source copies plus object-table/metadata overhead, never decoded pixels.
+        QVERIFY2(outputSize <= sourceSize * 2 + 16384, qPrintable(QStringLiteral("Unexpected expansion: %1 -> %2").arg(sourceSize).arg(outputSize)));
+        const auto resultPayloads = payloads(output);
+        for (const auto &payload : originalPayloads) QVERIFY(resultPayloads.contains(payload));
+        for (const auto &payload : resultPayloads) QVERIFY(originalPayloads.contains(payload));
+        MuPDFGenerator reopened(nullptr, {});
+        QList<Okular::Page *> savedPages;
+        QCOMPARE(reopened.loadDocumentWithPassword(output, savedPages, {}), Okular::Document::OpenSuccess);
+        QCOMPARE(savedPages.size(), expected.size());
+        const auto savedTexts = pageTexts(output);
+        QCOMPARE(savedTexts.size(), expected.size());
+        for (int i = 0; i < expected.size(); ++i) {
+            QCOMPARE(reopened.renderToImage(i, 144, true), reference[expected[i]]);
+            QCOMPARE(savedTexts[i], originalTexts[expected[i]]);
+        }
+        qDeleteAll(savedPages);
+        for (const auto mode : {Okular::PdfCompressionOptions::Lossless, Okular::PdfCompressionOptions::DownsampleImages}) {
+            Okular::PdfCompressionOptions settings;
+            settings.mode = mode;
+            settings.imageDpi = 150;
+            settings.jpegQuality = 75;
+            const QString compressed = output + QString::number(int(mode)) + QStringLiteral(".pdf");
+            const auto result = reopened.pdfCompressor()(output, compressed, settings);
+            QVERIFY2(result.success, qPrintable(result.error));
+            QCOMPARE(result.inputBytes, outputSize);
+            QVERIFY(result.outputBytes <= result.inputBytes);
+            qInfo() << "compression" << encoding << operation << int(mode) << result.inputBytes << result.outputBytes;
+            QCOMPARE(pageTexts(compressed), savedTexts);
+            MuPDFGenerator optimized(nullptr, {});
+            QList<Okular::Page *> optimizedPages;
+            QCOMPARE(optimized.loadDocumentWithPassword(compressed, optimizedPages, {}), Okular::Document::OpenSuccess);
+            QCOMPARE(optimizedPages.size(), expected.size());
+            if (mode == Okular::PdfCompressionOptions::Lossless) {
+                for (int i = 0; i < expected.size(); ++i)
+                    QCOMPARE(optimized.renderToImage(i, 144, true), reference[expected[i]]);
+                const auto compressedPayloads = payloads(compressed);
+                for (const auto &payload : originalPayloads) QVERIFY(compressedPayloads.contains(payload));
+                for (const auto &payload : compressedPayloads) QVERIFY(originalPayloads.contains(payload));
+                QVERIFY(result.outputBytes < result.inputBytes); // Duplicate resources actually removed.
+            } else if (encoding != QLatin1String("embedded-font")) {
+                auto *ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+                auto *doc = pdf_open_document(ctx, compressed.toUtf8().constData());
+                int images = 0;
+                for (int n = 1; n < pdf_xref_len(ctx, doc); ++n) {
+                    auto *object = pdf_new_indirect(ctx, doc, n, 0);
+                    if (pdf_name_eq(ctx, pdf_dict_get(ctx, object, PDF_NAME(Subtype)), PDF_NAME(Image))) {
+                        ++images;
+                        const int width = pdf_dict_get_int(ctx, object, PDF_NAME(Width));
+                        QVERIFY(width > 0 && width <= 501); // 240 PDF points at 150 DPI.
+                    }
+                    pdf_drop_obj(ctx, object);
+                }
+                QVERIFY(images > 0);
+                pdf_drop_document(ctx, doc); fz_drop_context(ctx);
+            }
+            qDeleteAll(optimizedPages);
+            QCOMPARE(QFileInfo(output).size(), outputSize); // Source never overwritten.
+        }
+    }
+
+    void invalidCompressionPreservesDestination()
+    {
+        MuPDFGenerator backend(nullptr, {});
+        const auto compressor = backend.pdfCompressor();
+        QVERIFY(bool(compressor));
+        const QString destination = m_directory.filePath(QStringLiteral("sentinel.pdf"));
+        { QFile file(destination); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("keep me"); }
+        Okular::PdfCompressionOptions options;
+        QVERIFY(!compressor(QStringLiteral("missing.pdf"), destination, options).success);
+        QVERIFY(!compressor(sample(), sample(), options).success);
+        options.mode = Okular::PdfCompressionOptions::DownsampleImages;
+        options.imageDpi = 0;
+        QVERIFY(!compressor(sample(), destination, options).success);
+        QFile file(destination); QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), QByteArray("keep me"));
+    }
+
     void renderCancellationCallback()
     {
         Okular::PixmapRequest request(nullptr, 0, 300, 200, 1, 0, Okular::PixmapRequest::NoFeature);

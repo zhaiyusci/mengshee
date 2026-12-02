@@ -103,6 +103,7 @@
 #include "pageviewmouseannotation.h"
 #include "pageviewutils.h"
 #include "templatenoteutils.h"
+#include "textcopy.h"
 #include "toggleactionmenu.h"
 #if HAVE_SPEECH
 #include "tts.h"
@@ -2612,7 +2613,11 @@ void PageView::copyTextSelection(TextCopyMode mode) const
 {
     if (d->readingMode && !d->readingSelectedText.isEmpty()) {
         const QString text = d->selectedText();
-        QApplication::clipboard()->setText(mode == TextCopyMode::WithoutLineBreaks ? Okular::removeLineBreaks(text) : text, QClipboard::Clipboard);
+        if (mode == TextCopyMode::AsProvided) {
+            QApplication::clipboard()->setText(text, QClipboard::Clipboard);
+        } else {
+            copyReflowedText(d->document, text, mode == TextCopyMode::JoinLineEndHyphens, const_cast<PageView *>(this));
+        }
         return;
     }
     if (d->mouseMode == Okular::Settings::EnumMouseMode::TableSelect) {
@@ -2625,9 +2630,8 @@ void PageView::copyTextSelection(TextCopyMode mode) const
         QString text = d->selectedText();
         if (!text.isEmpty()) {
             QClipboard *cb = QApplication::clipboard();
-            if (mode == TextCopyMode::WithoutLineBreaks) {
-                // copy the text without line breaks
-                cb->setText(Okular::removeLineBreaks(text), QClipboard::Clipboard);
+            if (mode != TextCopyMode::AsProvided) {
+                copyReflowedText(d->document, text, mode == TextCopyMode::JoinLineEndHyphens, const_cast<PageView *>(this));
             } else {
                 // Copy the original text without any modifications
                 cb->setText(text, QClipboard::Clipboard);
@@ -5787,6 +5791,7 @@ void PageView::mouseReleaseEvent(QMouseEvent *e)
         menu.setObjectName(QStringLiteral("PopupMenu"));
         QAction *textToClipboard = nullptr;
         QAction *textWithoutLineBreaksToClipboard = nullptr;
+        QAction *textJoinHyphensToClipboard = nullptr;
 #if HAVE_SPEECH
         const QAction *speakText = nullptr;
 #endif
@@ -5798,12 +5803,16 @@ void PageView::mouseReleaseEvent(QMouseEvent *e)
             textToClipboard->setObjectName(QStringLiteral("CopyTextToClipboard"));
             textWithoutLineBreaksToClipboard = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy-without-line-breaks")), i18n("Copy Text (Without line breaks)"));
             textWithoutLineBreaksToClipboard->setObjectName(QStringLiteral("CopyTextWithoutLineBreaksToClipboard"));
+            textJoinHyphensToClipboard = menu.addAction(i18n("Copy Text (Force join line-end hyphens)"));
+            textJoinHyphensToClipboard->setObjectName(QStringLiteral("CopyTextJoinHyphensToClipboard"));
             bool copyAllowed = d->document->isAllowed(Okular::AllowCopy);
             if (!copyAllowed) {
                 textToClipboard->setEnabled(false);
                 textToClipboard->setText(i18n("Copy forbidden by DRM"));
                 textWithoutLineBreaksToClipboard->setEnabled(false);
                 textWithoutLineBreaksToClipboard->setText(i18n("Copy forbidden by DRM"));
+                textJoinHyphensToClipboard->setEnabled(false);
+                textJoinHyphensToClipboard->setText(i18n("Copy forbidden by DRM"));
             }
 #if HAVE_SPEECH
             if (Okular::Settings::useTTS()) {
@@ -5866,13 +5875,10 @@ void PageView::mouseReleaseEvent(QMouseEvent *e)
                     if (cb->supportsSelection()) {
                         cb->setText(selectedText, QClipboard::Selection);
                     }
-                } else if (choice == textWithoutLineBreaksToClipboard) {
-                    // [1.2] copy text without line breaks to clipboard
-                    QClipboard *cb = QApplication::clipboard();
-                    cb->setText(Okular::removeLineBreaks(selectedText), QClipboard::Clipboard);
-                    if (cb->supportsSelection()) {
-                        cb->setText(Okular::removeLineBreaks(selectedText), QClipboard::Selection);
-                    }
+                } else if (choice == textWithoutLineBreaksToClipboard || choice == textJoinHyphensToClipboard) {
+                    const QPointer<PageView> guard(this);
+                    copyReflowedText(d->document, selectedText, choice == textJoinHyphensToClipboard, this, true);
+                    if (!guard) return;
                 }
 #if HAVE_SPEECH
                 else if (choice == speakText) {
@@ -5994,6 +6000,7 @@ void PageView::mouseReleaseEvent(QMouseEvent *e)
                 QAction *httpLink = nullptr;
                 QAction *textToClipboard = nullptr;
                 QAction *textWithoutLineBreaksToClipboard = nullptr;
+                QAction *textJoinHyphensToClipboard = nullptr;
                 QString url;
 
                 QMenu *menu = createProcessLinkMenu(item, eventPos);
@@ -6013,6 +6020,9 @@ void PageView::mouseReleaseEvent(QMouseEvent *e)
                     }
                     textToClipboard = menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), i18n("Copy Text"));
                     textWithoutLineBreaksToClipboard = menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy-without-line-breaks")), i18n("Copy Text (Without line breaks)"));
+                    textWithoutLineBreaksToClipboard->setObjectName(QStringLiteral("CopyTextWithoutLineBreaksToClipboard"));
+                    textJoinHyphensToClipboard = menu->addAction(i18n("Copy Text (Force join line-end hyphens)"));
+                    textJoinHyphensToClipboard->setObjectName(QStringLiteral("CopyTextJoinHyphensToClipboard"));
 
 #if HAVE_SPEECH
                     if (Okular::Settings::useTTS()) {
@@ -6024,6 +6034,8 @@ void PageView::mouseReleaseEvent(QMouseEvent *e)
                         textToClipboard->setText(i18n("Copy forbidden by DRM"));
                         textWithoutLineBreaksToClipboard->setEnabled(false);
                         textWithoutLineBreaksToClipboard->setText(i18n("Copy forbidden by DRM"));
+                        textJoinHyphensToClipboard->setEnabled(false);
+                        textJoinHyphensToClipboard->setText(i18n("Copy forbidden by DRM"));
                     } else {
                         addSearchWithinDocumentAction(menu, selectedText);
                         addWebShortcutsMenu(menu, selectedText);
@@ -6050,6 +6062,8 @@ void PageView::mouseReleaseEvent(QMouseEvent *e)
                             copyTextSelection(TextCopyMode::AsProvided);
                         } else if (choice == textWithoutLineBreaksToClipboard) {
                             copyTextSelection(TextCopyMode::WithoutLineBreaks);
+                        } else if (choice == textJoinHyphensToClipboard) {
+                            copyTextSelection(TextCopyMode::JoinLineEndHyphens);
 #if HAVE_SPEECH
                         } else if (choice == speakText) {
                             const QString text = d->selectedText();

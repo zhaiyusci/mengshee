@@ -68,6 +68,7 @@ public:
     }
     const Okular::DocumentSynopsis *generateDocumentSynopsis() override;
     bool setDocumentSynopsis(const Okular::DocumentSynopsis &, QString *) override;
+    Okular::PdfCompressor pdfCompressor() const override;
     bool canExportFlattenedPdf() const override;
     bool exportFlattenedPdf(const QString &, QString *, int *, int *) override;
     Okular::ExportFormat::List exportFormats() const override;

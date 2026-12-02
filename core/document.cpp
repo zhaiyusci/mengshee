@@ -3641,6 +3641,11 @@ bool Document::exportTo(const QString &fileName, const ExportFormat &format) con
     return d->m_generator ? d->m_generator->exportTo(fileName, format) : false;
 }
 
+PdfCompressor Document::pdfCompressor() const
+{
+    return QThread::currentThread() == thread() && d->m_generator ? d->m_generator->pdfCompressor() : PdfCompressor{};
+}
+
 bool Document::canExportFlattenedPdf() const
 {
     return QThread::currentThread() == thread() && d->m_generator && d->m_generator->canExportFlattenedPdf();

@@ -1,0 +1,13 @@
+{
+  "source": "https://github.com/en-wl/wordlist-diff/tree/rel-2026.02.25",
+  "release": "rel-2026.02.25",
+  "sources": {
+    "en_US.txt": "4ff7e0b6d86763e1e042ffd746e94cdf4432618702deac303a1669e2a838db04",
+    "en_GB-ise.txt": "82b22843c9958a1efac291e0ea7dbef22ce227dd4e5ca0fd84043cbc62e0a4f1",
+    "scowl.txt": "3da811b80d7163069e9676537845c49161a33505f24ad6bfcead92fe2cf10e41",
+    "SCOWL-Copyright": "090575a131b4260926c7a6b30a90aca0f5db5fbb5c46778e0c5855227bf6ebc3"
+  },
+  "generation": "Union of lowercase ASCII whole words from en_US.txt and en_GB-ise.txt; plus lowercase ASCII hyphenated spellings from numbered scowl.txt data rows, excluding annotations in angle brackets and comments. Compound spellings are vetoes, including rare variants. No POS metadata is retained.",
+  "words": 81979,
+  "compounds": 8872
+}

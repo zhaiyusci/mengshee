@@ -1,3 +1,4 @@
+#include "pdfcompressiondialog.h"
 #include "core/printjob.h"
 /*
     SPDX-FileCopyrightText: 2002 Wilco Greven <greven@kde.org>
@@ -1043,6 +1044,11 @@ void Part::setupViewerActions()
     connect(reloadAction, &QAction::triggered, this, &Part::slotReload);
     ac->setDefaultShortcuts(reloadAction, KStandardShortcut::reload());
     m_reload = reloadAction;
+
+    m_compressPdf = ac->addAction(QStringLiteral("file_compress_pdf"));
+    m_compressPdf->setText(i18n("Compress PDF..."));
+    m_compressPdf->setEnabled(false);
+    connect(m_compressPdf, &QAction::triggered, this, &Part::slotCompressPdf);
 
     m_combinePdfFiles = ac->addAction(QStringLiteral("file_combine_pdfs"));
     m_combinePdfFiles->setText(i18n("Combine PDF Files..."));
@@ -2600,6 +2606,7 @@ bool Part::openFile()
     if (m_exportAsImages) {
         m_exportAsImages->setEnabled(ok && m_document->canRenderToImage());
     }
+    if (m_compressPdf) m_compressPdf->setEnabled(ok && bool(m_document->pdfCompressor()));
     if (m_exportAsFlattenedPdf) {
         m_exportAsFlattenedPdf->setEnabled(ok && m_document->canExportFlattenedPdf());
     }
@@ -2898,6 +2905,7 @@ bool Part::closeUrl(bool promptToSave)
     if (m_exportAsImages) {
         m_exportAsImages->setEnabled(false);
     }
+    if (m_compressPdf) m_compressPdf->setEnabled(false);
     if (m_exportAsFlattenedPdf) {
         m_exportAsFlattenedPdf->setEnabled(false);
     }
@@ -5754,6 +5762,21 @@ void Part::recognizeText(OcrEngine engine)
                                    ocrResult.recognizedPages,
                                    ocrResult.recognizedWords));
     }
+}
+
+void Part::slotCompressPdf()
+{
+    const auto compressor = m_document->pdfCompressor();
+    if (!compressor) return;
+    if (documentHasTemplateNotes()) refreshTemplateNotes();
+    std::unique_ptr<ClosedTemporaryPdfFile> snapshot;
+    QString fileName, error;
+    if (createPageEditSourceSnapshot(m_document, QStringLiteral("mengshee-compress-source"), snapshot, fileName, error) != PageEditSourceSnapshotResult::Success) {
+        KMessageBox::information(widget(), i18n("Could not prepare the current PDF for compression. %1", error));
+        return;
+    }
+    PdfCompressionDialog dialog(compressor, fileName, localFilePath(), widget());
+    dialog.exec();
 }
 
 void Part::slotCombinePdfFiles()

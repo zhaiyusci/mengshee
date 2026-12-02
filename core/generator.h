@@ -18,6 +18,7 @@
 #include "global.h"
 #include "okularcore_export.h"
 #include "pagesize.h"
+#include "pdfcompression.h"
 #include "signatureutils.h"
 
 #include <QList>
@@ -1009,6 +1010,9 @@ public:
      */
     virtual bool canExportFlattenedPdf() const;
     virtual bool exportFlattenedPdf(const QString &fileName, QString *errorText, int *flattenedAnnotations, int *preservedAnnotations);
+
+    /** Returns an independent compressor, or an empty callable if unsupported. */
+    virtual PdfCompressor pdfCompressor() const;
 
 private:
     Q_DISABLE_COPY(Generator)

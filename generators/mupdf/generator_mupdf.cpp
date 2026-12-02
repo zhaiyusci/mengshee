@@ -427,7 +427,7 @@ Okular::TextPage *MuPDFGenerator::textPage(Okular::TextRequest *request)
 Okular::TextPage *MuPDFGenerator::textPageForNumber(int number)
 {
     QMutexLocker lock(userMutex());
-    QList<Okular::TextEntity::List> words;
+    QList<Okular::TextEntity::List> lines;
     fz_stext_page *text = nullptr;
     fz_var(text);
     fz_try(m_context)
@@ -437,36 +437,22 @@ Okular::TextPage *MuPDFGenerator::textPageForNumber(int number)
             if (block->type != FZ_STEXT_BLOCK_TEXT)
                 continue;
             for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
-                // Preserve word boundaries for layout/search and glyph boxes for selection.
-                Okular::TextEntity::List word;
-                fz_rect wordRect = fz_empty_rect;
-                const auto flushWord = [&] {
-                    if (word.isEmpty())
-                        return;
-                    words.append(word);
-                    word.clear();
-                    wordRect = fz_empty_rect;
-                };
+                // Keep native lines intact during column ordering, including their
+                // spaces. Individual glyph bounds still drive character selection.
+                Okular::TextEntity::List glyphs;
                 for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
                     const fz_rect rect = fz_rect_from_quad(ch->quad);
-                    if (ch->c == ' ' || ch->c == '\t' || ch->c == '\n' || ch->c == '\r') {
-                        flushWord();
+                    if (ch->c == '\n' || ch->c == '\r') {
                         continue;
                     }
-                    if (!word.isEmpty() && rect.x0 - wordRect.x1 > 0.5f * ch->size) {
-                        flushWord();
-                    }
-                    const char32_t codepoint = ch->c;
+                    const char32_t codepoint = ch->c == '\t' ? ' ' : ch->c;
                     const float w = text->mediabox.x1 - text->mediabox.x0;
                     const float h = text->mediabox.y1 - text->mediabox.y0;
-                    word.append(Okular::TextEntity(QString::fromUcs4(&codepoint, 1),
-                                                  Okular::NormalizedRect((rect.x0 - text->mediabox.x0) / w,
-                                                                         (rect.y0 - text->mediabox.y0) / h,
-                                                                         (rect.x1 - text->mediabox.x0) / w,
-                                                                         (rect.y1 - text->mediabox.y0) / h)));
-                    wordRect = fz_union_rect(wordRect, rect);
+                    glyphs.append(Okular::TextEntity(QString::fromUcs4(&codepoint, 1),
+                                                     Okular::NormalizedRect((rect.x0 - text->mediabox.x0) / w, (rect.y0 - text->mediabox.y0) / h, (rect.x1 - text->mediabox.x0) / w, (rect.y1 - text->mediabox.y0) / h)));
                 }
-                flushWord();
+                if (!glyphs.isEmpty())
+                    lines.append(glyphs);
             }
         }
     }
@@ -478,7 +464,7 @@ Okular::TextPage *MuPDFGenerator::textPageForNumber(int number)
     {
         qWarning() << "MuPDF text:" << fz_caught_message(m_context);
     }
-    return new Okular::TextPage(words);
+    return new Okular::TextPage(lines);
 }
 
 Okular::DocumentInfo MuPDFGenerator::generateDocumentInfo(const QSet<Okular::DocumentInfo::Key> &) const

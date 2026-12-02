@@ -4,7 +4,7 @@ if(BUILD_DESKTOP)
 endif()
 # Keep the engine and its embedded resources in one DLL. Both the plugin and
 # the UI's PDF helpers use this runtime rather than linking MuPDF statically.
-add_library(mengshee_pdf_runtime SHARED ${mupdf_backend_sources} printing.cpp vectorprintdevice.cpp runtimehelpers.cpp systemfonts.cpp context.cpp)
+add_library(mengshee_pdf_runtime SHARED ${mupdf_backend_sources} printing.cpp vectorprintdevice.cpp runtimehelpers.cpp compression.cpp systemfonts.cpp context.cpp)
 generate_export_header(mengshee_pdf_runtime)
 set_target_properties(mengshee_pdf_runtime PROPERTIES OUTPUT_NAME MengsheePdfRuntime)
 target_include_directories(mengshee_pdf_runtime PUBLIC "${CMAKE_CURRENT_BINARY_DIR}" "${MuPDF_INCLUDE_DIR}")

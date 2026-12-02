@@ -594,6 +594,7 @@ private:
     KToggleFullScreenAction *m_showFullScreenAction;
     QAction *m_aboutBackend;
     QAction *m_reload;
+    QAction *m_compressPdf = nullptr;
     QAction *m_combinePdfFiles = nullptr;
     QAction *m_appendPdfFile = nullptr;
     QAction *m_recognizeEnglishText = nullptr;
@@ -688,6 +689,7 @@ private:
     void updateOcrServiceAction();
 
 private Q_SLOTS:
+    void slotCompressPdf();
     void slotCombinePdfFiles();
     void slotAppendPdfFile();
     void generateReadingViews(ViewDetector detector);

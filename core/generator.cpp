@@ -453,6 +453,11 @@ bool Generator::exportTo(const QString &, const ExportFormat &)
     return false;
 }
 
+PdfCompressor Generator::pdfCompressor() const
+{
+    return {};
+}
+
 bool Generator::canExportFlattenedPdf() const
 {
     return false;

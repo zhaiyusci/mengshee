@@ -45,12 +45,13 @@ public:
             pdf_update_object(ctx, dst, pdf_to_num(ctx, reference), copied);
             pdf_drop_obj(ctx, copied);
             if (pdf_is_stream(ctx, object)) {
-                auto *buffer = pdf_load_stream(ctx, object);
+                // Keep encoded bytes and their Filter/DecodeParms together, as
+                // MuPDF's graft API does. Decoding here expands images/fonts
+                // and can change image encoding on the next save.
+                auto *buffer = pdf_load_raw_stream(ctx, object);
                 fz_try(ctx)
                 {
-                    pdf_dict_del(ctx, reference, PDF_NAME(Filter));
-                    pdf_dict_del(ctx, reference, PDF_NAME(DecodeParms));
-                    pdf_update_stream(ctx, dst, reference, buffer, 0);
+                    pdf_update_stream(ctx, dst, reference, buffer, 1);
                 }
                 fz_always(ctx)
                 {

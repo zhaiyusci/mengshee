@@ -453,6 +453,7 @@ set(okularcore_SRCS
 )
 qt_add_resources(okularcore_SRCS
    core/script/builtin.qrc
+   core/textreflow.qrc
 )
 
 ki18n_wrap_ui(okularcore_SRCS
@@ -463,6 +464,7 @@ install( FILES
            core/action.h
            core/annotations.h
            core/area.h
+           core/pdfcompression.h
            core/document.h
            core/readingview.h
            core/readingvieweditinginterface.h
@@ -567,6 +569,7 @@ install(TARGETS okularcore EXPORT Okular6Targets ${KDE_INSTALL_TARGETS_DEFAULT_A
 
 install(FILES conf/okular.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
 install(FILES conf/okular_core.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+install(FILES core/data/text-reflow/SCOWL-Copyright.txt core/data/text-reflow/SOURCE.json DESTINATION share/licenses/scowl)
 
 if(BUILD_DESKTOP)
   # okularpart
@@ -598,6 +601,7 @@ if(BUILD_DESKTOP)
     part/widgetconfigurationtoolsbase.cpp
     part/widgetdrawingtools.cpp
     part/documentworkspace.cpp
+    part/pdfcompressiondialog.cpp
     part/part.cpp
     part/extensions.cpp
     part/embeddedfilesdialog.cpp
@@ -661,6 +665,7 @@ if(BUILD_DESKTOP)
     part/signaturepanel.cpp
     part/signingcertificatelistmodel.cpp
     part/part.qrc
+    part/textcopy.cpp
   )
   ki18n_wrap_ui(okularpart_SRCS part/selectcertificatedialog.ui)
 

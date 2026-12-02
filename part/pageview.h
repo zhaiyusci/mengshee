@@ -165,6 +165,7 @@ public:
     enum class TextCopyMode {
         AsProvided,
         WithoutLineBreaks,
+        JoinLineEndHyphens,
     };
 
     // inherited from QAbstractScrollArea

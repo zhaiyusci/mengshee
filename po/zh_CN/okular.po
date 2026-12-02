@@ -3927,6 +3927,16 @@ msgstr "复制到剪贴板"
 msgid "Copy Text (Without line breaks)"
 msgstr "复制文本 (不带换行符)"
 
+#: part/pageview.cpp
+#, kde-format
+msgid "Copy Text (Force join line-end hyphens)"
+msgstr "复制文本（强制合并行末断词）"
+
+#: part/textcopy.cpp
+#, kde-format
+msgid "Checking document words…"
+msgstr "正在核对全文词形…"
+
 #: part/pageview.cpp:2947 part/pageview.cpp:3159
 #, kde-format
 msgid "Speak Text"

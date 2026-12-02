@@ -126,9 +126,9 @@ public:
     explicit TextPage(const TextEntity::List &words);
 
     /**
-     * Creates a page from backend-recognized words, each containing its glyphs.
-     * Layout uses the word bounds while selection retains individual glyph bounds.
-     * A subsequent append() discards these word boundaries and infers them again.
+     * Creates a page from backend-recognized groups (words or lines) of glyphs.
+     * Layout keeps each group intact while selection retains individual glyph bounds.
+     * Line groups must include their spaces. A subsequent append() discards the groups.
      */
     explicit TextPage(const QList<TextEntity::List> &words);
 

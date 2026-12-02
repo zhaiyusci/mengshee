@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/text-reflow">
+    <file alias="english-words.txt">data/text-reflow/english-words.txt</file>
+    <file alias="SCOWL-Copyright.txt">data/text-reflow/SCOWL-Copyright.txt</file>
+    <file alias="SOURCE.json">data/text-reflow/SOURCE.json</file>
+  </qresource>
+</RCC>

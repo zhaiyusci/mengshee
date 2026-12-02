@@ -15,6 +15,7 @@
 #include "global.h"
 #include "okularcore_export.h"
 #include "pagesize.h"
+#include "pdfcompression.h"
 #include "printpreviewrenderer.h"
 #include "readingview.h"
 #include "readingvieweditinginterface.h"
@@ -456,6 +457,8 @@ public:
      */
     QImage renderToImage(int page, int dpi, bool includeAnnotations, QString *error = nullptr);
 
+    /** Returns a worker-safe compressor for independent PDF snapshots. */
+    PdfCompressor pdfCompressor() const;
     /** Whether the open backend supports exporting a flattened PDF copy. */
     bool canExportFlattenedPdf() const;
 
