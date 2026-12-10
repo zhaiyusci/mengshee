@@ -275,6 +275,56 @@ private Q_SLOTS:
         QCOMPARE(page.text(match.get()), QStringLiteral("文"));
     }
 
+    void sameColumnSelection()
+    {
+        QList<TextEntity::List> lines;
+        const auto addLine = [&lines](const QString &text, const NormalizedRect &bounds) {
+            TextEntity::List glyphs;
+            constexpr double spaceWidth = .25;
+            const double glyphCount = text.size() - (1 - spaceWidth) * text.count(QLatin1Char(' '));
+            const double advance = (bounds.right - bounds.left) / glyphCount;
+            double left = bounds.left;
+            for (qsizetype i = 0; i < text.size(); ++i) {
+                const double right = left + advance * (text.at(i).isSpace() ? spaceWidth : 1);
+                const NormalizedRect glyphBounds(left, bounds.top, right, bounds.bottom);
+                glyphs.append(TextEntity(text.mid(i, 1), glyphBounds));
+                left = right;
+            }
+            lines.append(glyphs);
+        };
+        constexpr double leftColumnEnd = .49;
+        addLine(QStringLiteral("before alpha beta"), {.10, .200, leftColumnEnd, .224});
+        addLine(QStringLiteral("middle left line"), {.10, .230, leftColumnEnd, .254});
+        addLine(QStringLiteral("after gamma omega"), {.10, .260, leftColumnEnd, .284});
+        addLine(QStringLiteral("last left line"), {.10, .290, leftColumnEnd, .314});
+        addLine(QStringLiteral("right first line"), {.514, .201, .90, .225});
+        // Equation fragments can have wider gaps than the gutter and overlap a line in the other column.
+        addLine(QStringLiteral("H="), {.55, .232, .59, .253});
+        addLine(QStringLiteral("sum"), {.65, .222, .72, .254});
+        addLine(QStringLiteral("(2)"), {.87, .232, .91, .253});
+        addLine(QStringLiteral("right next line"), {.514, .262, .90, .286});
+        addLine(QStringLiteral("right last line"), {.514, .291, .90, .315});
+
+        Page page(0, 600, 800, Rotation0);
+        page.setTextPage(new TextPage(lines));
+        const auto from = lines.at(0).at(7).area().center();
+        const auto to = lines.at(2).at(10).area().center();
+        for (bool reverse : {false, true}) {
+            const auto selection = page.textArea(reverse ? TextSelection(to, from) : TextSelection(from, to));
+            QVERIFY(selection);
+            QCOMPARE(page.text(selection.get(), TextPage::CentralPixelTextAreaInclusionBehaviour), QStringLiteral("alpha beta\nmiddle left line\nafter gamma"));
+            for (const auto &rect : *selection) {
+                QVERIFY(rect.right <= leftColumnEnd + 1e-6);
+            }
+        }
+
+        const auto left = lines.at(3).first().area().center();
+        const auto right = lines.at(4).at(10).area().center();
+        const auto acrossColumns = page.textArea(TextSelection(left, right));
+        QVERIFY(acrossColumns);
+        QCOMPARE(page.text(acrossColumns.get(), TextPage::CentralPixelTextAreaInclusionBehaviour), QStringLiteral("last left line\nright first"));
+    }
+
     void mouseSelection_data()
     {
         QTest::addColumn<bool>("reverse");

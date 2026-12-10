@@ -18,6 +18,7 @@
 
 #include <QVarLengthArray>
 #include <QtAlgorithms>
+#include <algorithm>
 #include <cstring>
 
 using namespace Okular;
@@ -1326,6 +1327,31 @@ static void calculateStatisticalInformation(const QList<WordWithCharacters> &wor
     // if there is just one line in a region, there is no point in dividing it
     if (sortedLines.length() == 1) {
         *word_spacing = *col_spacing;
+        return;
+    }
+
+    // A backend can supply whole lines as groups. Gaps between those groups
+    // include column gutters and equation spacing. Use the typical width of
+    // actual spaces inside the groups when available.
+    QList<int> internalSpaces;
+    for (const auto &word : words) {
+        const auto &glyphs = word.characters;
+        for (qsizetype index = 1; index + 1 < glyphs.size(); ++index) {
+            const auto &glyph = glyphs.at(index);
+            const QString text = glyph.text();
+            if (text.size() == 1 && text.at(0).isSpace()) {
+                const NormalizedRect area = glyph.area();
+                const int width = qRound((area.right - area.left) * pageWidth);
+                if (width > 0) {
+                    internalSpaces.append(width);
+                }
+            }
+        }
+    }
+    if (!internalSpaces.isEmpty()) {
+        auto median = internalSpaces.begin() + internalSpaces.size() / 2;
+        std::nth_element(internalSpaces.begin(), median, internalSpaces.end());
+        *word_spacing = *median;
     }
 }
 
