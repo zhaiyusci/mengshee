@@ -5,24 +5,60 @@ const commandMarks = new Map([
     ["underline", "underline"], ["texttt", "code"],
     ["textsubscript", "subscript"], ["textsuperscript", "superscript"]
 ]);
+const numberedEnvironments = new Set([
+    "equation", "align", "alignat", "gather", "multline", "flalign", "cases", "numcases", "subnumcases"
+]);
+const mathEnvironments = new Set([
+    ...numberedEnvironments, "split", "aligned", "alignedat", "gathered", "array",
+    "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "smallmatrix"
+]);
 
 function prepareSource(source) {
     if (typeof source !== "string" || source.length > 250000) {
         throw new Error("LaTeX 源码不能超过 250,000 个字符。");
     }
-    // Mask comments at their original offsets: the finder should ignore them,
-    // but a command displayed literally must retain its exact arguments.
+    // Mask comments and verbatim without changing offsets or line breaks.
+    // A displayed literal can then recover the exact original fragment.
     const original = source.replace(/\r\n?/g, "\n");
     const comments = new Map();
     const verbatim = new Map();
-    const text = original.replace(/\\verb\*?([^a-zA-Z\s])[^\n]*?\1|\\[^\n]|%[^\n]*/gu, (token, delimiter, start) => {
-        if (token.startsWith("%")) {
-            comments.set(start, start + token.length);
-            return " ".repeat(token.length);
+    const tokens = /\\[^\n]|%[^\n]*/gu;
+    const verb = /\\verb\*?([^a-zA-Z\s])/uy;
+    const block = /\\begin[ \t]*\{(verbatim\*?)\}/uy;
+    const endBlock = /^[ \t]*\\end[ \t]*\{(verbatim\*?)\}/gmu;
+    const masked = [];
+    let previous = 0;
+    let token;
+    while ((token = tokens.exec(original))) {
+        const start = token.index;
+        let end = tokens.lastIndex;
+        if (token[0][0] === "%") {
+            comments.set(start, end);
+        } else {
+            verb.lastIndex = block.lastIndex = start;
+            const inline = verb.exec(original);
+            const environment = inline ? undefined : block.exec(original);
+            if (inline) {
+                const newline = original.indexOf("\n", verb.lastIndex);
+                const lineEnd = newline < 0 ? original.length : newline;
+                const close = original.indexOf(inline[1], verb.lastIndex);
+                end = close < 0 || close >= lineEnd ? lineEnd : close + inline[1].length;
+            } else if (environment) {
+                endBlock.lastIndex = block.lastIndex;
+                let close;
+                do {
+                    close = endBlock.exec(original);
+                } while (close && close[1] !== environment[1]);
+                end = close ? endBlock.lastIndex : original.length;
+            } else {
+                continue;
+            }
+            verbatim.set(start, end);
         }
-        if (delimiter !== undefined) verbatim.set(start, start + token.length);
-        return token;
-    });
+        masked.push(original.slice(previous, start), original.slice(start, end).replace(/[^\n]/g, " "));
+        tokens.lastIndex = previous = end;
+    }
+    const text = masked.join("") + original.slice(previous);
     const documentBoundaries = new Map();
     let bodyStart = 0;
     let bodyEnd = text.length;
@@ -37,6 +73,63 @@ function prepareSource(source) {
         }
     }
     return {original, text, comments, verbatim, documentBoundaries, bodyStart, bodyEnd};
+}
+
+// Match only TeX boundaries. MathJax validates and typesets the formula later.
+// Separate brace scopes prevent a dollar in a group from closing its parent.
+function scanMath({original, text, bodyStart, bodyEnd}, groups) {
+    const result = new Map();
+    const scopes = [{end: -1, openings: new Map()}];
+    const boundaries = /\\(begin|end)\s*\{([a-zA-Z]+\*?)\}|\\([()[\]])|\\[^\n]|\$\$?|[{}]|\n[ \t]*\n/gu;
+    const explicit = {"(": "(", ")": "(", "[": "[", "]": "["};
+    boundaries.lastIndex = bodyStart;
+    let paragraph = 0;
+    let match;
+    while ((match = boundaries.exec(text)) && boundaries.lastIndex <= bodyEnd) {
+        const [symbol, environmentCommand, environment, delimiter] = match;
+        if (symbol[0] === "\n") {
+            // A blank line ends prose even if the previous inline delimiter
+            // was never closed. Let later paragraphs start a fresh formula.
+            paragraph++;
+            continue;
+        }
+        if (symbol === "{") {
+            const end = groups.get(match.index);
+            if (end !== undefined) scopes.push({end: end - 1, openings: new Map()});
+            continue;
+        }
+        if (symbol === "}") {
+            if (scopes.at(-1).end === match.index) scopes.pop();
+            continue;
+        }
+        const isEnvironment = environmentCommand !== undefined;
+        if (isEnvironment && !mathEnvironments.has(environment.replace(/\*$/, ""))) continue;
+        const key = isEnvironment ? environment : delimiter ? explicit[delimiter] : symbol;
+        if (!isEnvironment && !delimiter && symbol[0] !== "$") continue;
+
+        const {openings} = scopes.at(-1);
+        const candidates = openings.get(key) ?? [];
+        if ((key === "$" || key === "(") && candidates.length && candidates.at(-1).paragraph !== paragraph) {
+            candidates.length = 0;
+        }
+        const opening = isEnvironment ? environmentCommand === "begin" : delimiter
+            ? delimiter === "(" || delimiter === "[" : !candidates.length;
+        if (opening) {
+            candidates.push({start: match.index, content: isEnvironment ? match.index : boundaries.lastIndex, paragraph});
+            openings.set(key, candidates);
+            continue;
+        }
+        const candidate = candidates.pop();
+        if (candidate && (isEnvironment || match.index > candidate.content)) {
+            const end = boundaries.lastIndex;
+            result.set(candidate.start, {
+                math: original.slice(candidate.content, isEnvironment ? end : match.index),
+                end,
+                display: key !== "$" && key !== "("
+            });
+        }
+    }
+    return result;
 }
 
 // Match braces separately from brackets so prose like \textbf{[draft}
@@ -84,9 +177,8 @@ function endOfLiteralCommand(text, ends, offset, limit) {
 
 // The Plate model takes structured paragraph leaves. Decode the text forms
 // emitted by its own LaTeX exporter when reopening an older source-only note.
-function readProse(prepared, tokens, insert, insertFormula, warn) {
+function readProse(prepared, tokens, ends, insert, insertFormula, warn) {
     const {original, text, comments, verbatim, documentBoundaries} = prepared;
-    const ends = groupEnds(text, verbatim);
     let offset = 0;
     const controlWord = /[a-zA-Z]+/uy;
     function read(marks, depth, limit) {
@@ -121,14 +213,10 @@ function readProse(prepared, tokens, insert, insertFormula, warn) {
                 continue;
             }
             const token = tokens.get(offset);
-            if (token && token.end.n <= limit) {
-                offset = token.end.n;
-                if (typeof token.display === "boolean") {
-                    flush();
-                    insertFormula(token, marks);
-                } else {
-                    pending += token.math === "\\" ? "\n" : token.math;
-                }
+            if (token && token.end <= limit) {
+                offset = token.end;
+                flush();
+                insertFormula(token, marks);
                 continue;
             }
             const start = offset;
@@ -197,7 +285,7 @@ function readProse(prepared, tokens, insert, insertFormula, warn) {
     read({}, 0, text.length);
 }
 
-export function importLatexDocument(source, findMath) {
+export function importLatexDocument(source) {
     const prepared = prepareSource(source);
     const value = [];
     let children = [];
@@ -226,7 +314,7 @@ export function importLatexDocument(source, findMath) {
     function insertFormula(token, marks) {
         // Numbered AMS environments remain numbered; display delimiters
         // such as \[...\] preserve their unnumbered layout.
-        const numbered = /^\\begin\s*\{(?:equation|align|alignat|gather|multline|flalign|cases|numcases|subnumcases)\}/u.test(token.math);
+        const numbered = numberedEnvironments.has(/^\\begin\s*\{([a-zA-Z]+)\}/u.exec(token.math)?.[1]);
         const formula = {
             type: "inline_equation",
             id: "math-" + ++count,
@@ -246,15 +334,78 @@ export function importLatexDocument(source, findMath) {
             children.push(formula, {text: ""});
         }
     }
-    const {bodyStart, bodyEnd} = prepared;
-    const tokens = new Map(findMath([prepared.text.slice(bodyStart, bodyEnd)]).map(token => [
-        token.start.n + bodyStart, {math: token.math, display: token.display, end: {n: token.end.n + bodyStart}}
-    ]));
-    readProse(prepared, tokens, text, insertFormula, warn);
+    const groups = groupEnds(prepared.text, prepared.verbatim);
+    readProse(prepared, scanMath(prepared, groups), groups, text, insertFormula, warn);
     if (children.length || !value.length) paragraph();
     return {document: JSON.stringify({version: 1, value}), warnings: [...warnings]};
 }
 
-export function documentFromLatex(source, findMath) {
-    return importLatexDocument(source, findMath).document;
+export function documentFromLatex(source) {
+    return importLatexDocument(source).document;
+}
+
+const exportMarks = new Map([...commandMarks].map(([command, mark]) => [mark, command]));
+const escapedCharacters = {"\\": "\\textbackslash{}", "~": "\\textasciitilde{}", "^": "\\textasciicircum{}"};
+
+function exportedCode(leaf) {
+    let spelling = leaf.text.replace(/[\\{}$%#&_~^]/g, character => escapedCharacters[character] ?? "\\" + character);
+    // Vulgar applies text marks in the order in the saved leaf. Match only
+    // the inner code command so any outer styling the user applied survives.
+    for (const mark of Object.keys(leaf)) {
+        const command = exportMarks.get(mark);
+        if (command && leaf[mark] === true) spelling = `\\${command}{${spelling}}`;
+        if (mark === "code") break;
+    }
+    return spelling;
+}
+
+export function restoreLiteralLatex(exportedLatex, document) {
+    if (typeof document !== "string" || !document.includes('"mengsheeLatexLiteral"') || exportedLatex.length > 250000 || exportedLatex.includes("\r")) {
+        return exportedLatex;
+    }
+    const candidates = new Map();
+    const nodes = [...JSON.parse(document).value];
+    while (nodes.length) {
+        const node = nodes.pop();
+        if (Array.isArray(node.children)) {
+            for (const child of node.children) nodes.push(child);
+        }
+        if (typeof node.text !== "string" || !node.text || node.code !== true) continue;
+        const code = exportedCode(node);
+        const candidate = candidates.get(code) ?? {count: 0, allLiteral: true, text: node.text, offsets: []};
+        candidate.count++;
+        candidate.allLiteral &&= node.mengsheeLatexLiteral === true;
+        candidates.set(code, candidate);
+    }
+    if (![...candidates.values()].some(candidate => candidate.allLiteral)) return exportedLatex;
+
+    const prepared = prepareSource(exportedLatex);
+    // Use the original offsets and skip formulas that contain the same code.
+    const ends = groupEnds(prepared.text, prepared.verbatim);
+    const math = [...scanMath(prepared, ends)].sort(([left], [right]) => left - right);
+    let mathIndex = 0;
+    let nextProse = 0;
+    for (const command of prepared.text.matchAll(/\\\\|\\texttt\{/g)) {
+        const start = command.index;
+        while (math[mathIndex]?.[0] < start) {
+            nextProse = Math.max(nextProse, math[mathIndex++][1].end);
+        }
+        if (start < nextProse) continue;
+        const end = ends.get(start + command[0].length - 1);
+        if (end === undefined) continue;
+        const candidate = candidates.get(exportedLatex.slice(start, end));
+        if (candidate?.allLiteral) candidate.offsets.push({start, end, text: candidate.text});
+    }
+    // An identical ordinary code leaf or an extra occurrence makes the
+    // source position ambiguous. In that case keep the SDK's spelling.
+    const replacements = [...candidates.values()].flatMap(candidate =>
+        candidate.count === candidate.offsets.length ? candidate.offsets : []).sort((left, right) => left.start - right.start);
+    const result = [];
+    let offset = 0;
+    for (const {start, end, text} of replacements) {
+        if (start < offset) continue;
+        result.push(exportedLatex.slice(offset, start), text);
+        offset = end;
+    }
+    return result.join("") + exportedLatex.slice(offset);
 }

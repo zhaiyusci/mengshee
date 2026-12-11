@@ -156,6 +156,9 @@ mengshee_default_path(SDK_PREFIX "${WORKSPACE_ROOT}/sdk")
 if(NOT DEFINED MENGSHEE_PDF_BACKEND)
     set(MENGSHEE_PDF_BACKEND MuPDF)
 endif()
+if(NOT DEFINED MENGSHEE_DEFAULT_LATEX_ENGINE OR "${MENGSHEE_DEFAULT_LATEX_ENGINE}" STREQUAL "")
+    set(MENGSHEE_DEFAULT_LATEX_ENGINE stemtex)
+endif()
 # Phase-2 dual-engine deployment is opt-in until the switch is complete. It
 # installs the single plugin plus both engine modules and merges the other
 # backend's runtime into the same stage.
@@ -243,6 +246,7 @@ if(NOT DEFINED SKIP_BUILD OR NOT SKIP_BUILD)
         -G Ninja
         "-DCMAKE_MAKE_PROGRAM=\"${NINJA_PROGRAM}\""
         "-DCMAKE_BUILD_TYPE=${BUILD_TYPE}"
+        "-DMENGSHEE_DEFAULT_LATEX_ENGINE=${MENGSHEE_DEFAULT_LATEX_ENGINE}"
         "-DMENGSHEE_PDF_BACKEND=${MENGSHEE_PDF_BACKEND}"
         "-DMENGSHEE_PDF_ENGINE_MODULES=${MENGSHEE_PDF_ENGINE_MODULES}"
         "-DMuPDF_ROOT=\"${SDK_PREFIX}/mupdf\""

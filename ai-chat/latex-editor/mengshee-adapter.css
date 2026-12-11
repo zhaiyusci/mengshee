@@ -1,4 +1,28 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+:root {
+    color-scheme: light dark;
+    font: 14px system-ui, sans-serif;
+}
+body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    margin: 0;
+    background: Canvas;
+    color: CanvasText;
+}
+#editorMount { flex: 1; min-height: 0; }
+#officeBlockPanel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+}
+#officeBlockPanel[hidden] { display: none; }
+#blockStatus { flex: 1; margin: 0; overflow-wrap: anywhere; }
+button { padding: 5px 10px; font: inherit; }
 .mengshee-close, .mengshee-source {
     max-width: calc(100% - 40px);
     box-sizing: border-box;
@@ -9,8 +33,14 @@
     color: CanvasText;
 }
 .mengshee-source { width: min(760px, calc(100% - 40px)); }
-.mengshee-source textarea { min-height: 240px; max-height: 60vh; }
-.mengshee-source p { min-height: 1.4em; color: #b22128; }
+.mengshee-source textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: min(240px, 45vh);
+    max-height: 60vh;
+    font: 0.95em ui-monospace, "Cascadia Mono", monospace;
+    resize: vertical;
+}
+.mengshee-source p { min-height: 1.4em; overflow-wrap: anywhere; }
 .mengshee-close h2, .mengshee-source h2 { margin: 0 0 14px; font-size: 18px; }
 .mengshee-close form, .mengshee-source form { display: flex; justify-content: flex-end; gap: 8px; }
-.mengshee-close button, .mengshee-source button { padding: 5px 10px; }

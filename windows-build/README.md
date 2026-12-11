@@ -144,6 +144,10 @@ It runs:
 3. stage refresh under `windows-build-workspace\dist\mengshee-pdf\app`
 4. Inno Setup installer build
 
+Pass `-DMENGSHEE_DEFAULT_LATEX_ENGINE=mathjax` to make the Vulgar SDK editor
+the Windows build's default. `mengshee.exe --latex-engine stemtex` selects
+StemTeX for that launch.
+
 For a clean Mengshee rebuild, add `-DCLEAN_BUILD=ON`.
 
 The driver uses UTF-8 console output for both compiler detection and builds

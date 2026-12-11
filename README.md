@@ -167,19 +167,19 @@ the shared document model in `core/`; and PDF backend integration in
 
 ### Experimental LaTeX visual editor on Windows
 
-Run `mengshee.exe --latex-engine mathjax` and create or open a LaTeX note. A
-separate Tauri window provides Tormulaext's mixed text and formula editor,
-including its formatting tools, structured equation editor, and LaTeX source
-view. Saving stores both the editable document and a PDF appearance in the
-annotation. Existing visual notes keep their editor when reopened. Other notes
-use the startup engine, with StemTeX as the default.
+Run `mengshee.exe --latex-engine mathjax` and create or open a LaTeX note. The
+Tauri window uses the Vulgar SDK content block editor for text, formulas,
+width, padding, and borders. The SDK block renderer uses the editor's height
+measurement for PDF output. The SDK print renderer falls back to literal
+source for unsupported formulas. Saving stores the editable document and PDF
+appearance in the annotation. Existing visual notes keep their editor when
+reopened. Windows packages can select the startup default at build time.
+[Vulgar SDK](https://github.com/zhaiyusci/vulgar-sdk)
 
-To build the Tauri helper, first build the web assets in a sibling `Tormulaext`
-checkout with `npm ci` and `npm run build:web`. Then run `npm ci` and
-`npm run build` in `ai-chat`. Set `TORMULAEXT_WEB_ROOT` if the compiled editor
-assets are somewhere other than `../Tormulaext/artifacts/web`. The helper embeds
-the editor, MathJax and the fonts. Windows needs WebView2 to run the editor and
-render PDF appearances offline. Node.js is a build dependency.
+Run `npm ci` and `npm run build` in `ai-chat` to build the Tauri helper.
+The npm lockfile pins the published Vulgar SDK package, and Tauri embeds its
+editor, renderers, MathJax, and fonts. Windows uses WebView2 for offline editing
+and PDF output. Node.js is a build dependency.
 
 ## About the Project
 

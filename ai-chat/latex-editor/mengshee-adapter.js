@@ -1,199 +1,237 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import {importLatexDocument} from "./latex-document.mjs";
+import {createBlockRenderer, createPrintRenderer, mountBlockEditor} from "./sdk-client.js";
+import {importLatexDocument, restoreLiteralLatex} from "./latex-document.mjs";
 
 const invoke = window.__TAURI__.core.invoke;
 const get = id => document.getElementById(id);
+const sdkOptions = {baseUrl: "./sdk/", locale: "zh-CN"};
 const message = error => String(error?.message || error);
-const settingsKeys = [
-    "layoutWidthPt", "fontSize", "bodyFont", "mathFont", "mathFontSize", "paddingPt",
-    "lineSpacing", "verticalAlign", "color", "fillColor", "borderColor", "borderWidthPt"
-];
+const inRange = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
+const hexColor = value => /^#[0-9a-f]{6}$/i.test(value);
+const literalWarning = "部分 LaTeX 片段按源码显示。";
 
-function settingsOf(value) {
-    return Object.fromEntries(settingsKeys.filter(key => value?.[key] !== undefined).map(key => [key, value[key]]));
-}
-
-function initialSettings(data, renderOnly) {
-    const saved = settingsOf(data.settings);
-    const paddingPt = saved.paddingPt ?? 0;
-    const width = data.widthPoints > 0 ? data.widthPoints : 360;
-    const outer = width + 2 * paddingPt;
+function initialSettings(data) {
+    const saved = data.settings || {};
+    const paddingPt = inRange(saved.paddingPt, 0, 144) ? saved.paddingPt : 0;
+    const widthPt = inRange(data.widthPoints, 1, 14400) ? data.widthPoints : 360;
     return {
-        ...saved, paddingPt, layoutWidthPt: outer,
-        fontSize: data.fontSizePoints > 0 ? data.fontSizePoints : saved.fontSize || 10,
-        color: /^#[\da-f]{6}$/i.test(data.color) ? data.color : saved.color || "#000000",
-        renderOnly: renderOnly || outer < 30 || outer > 2000
+        layoutWidthPt: widthPt + 2 * paddingPt,
+        paddingPt,
+        fontSize: inRange(data.fontSizePoints, 1, 200) ? data.fontSizePoints : inRange(saved.fontSize, 1, 200) ? saved.fontSize : 10,
+        lineSpacing: inRange(saved.lineSpacing, 0.5, 4) ? saved.lineSpacing : 1.2,
+        verticalAlign: saved.verticalAlign || "top",
+        color: hexColor(data.color) ? data.color : hexColor(saved.color) ? saved.color : "#000000",
+        fillColor: hexColor(saved.fillColor) ? saved.fillColor : "",
+        borderColor: hexColor(saved.borderColor) ? saved.borderColor : "#64748b",
+        borderWidthPt: inRange(saved.borderWidthPt, 0, 24) ? saved.borderWidthPt : 0
     };
 }
 
-function finder() {
-    const FindTeX = window.MathJax._.input.tex.FindTeX.FindTeX;
-    const scanner = new FindTeX({
-        inlineMath: [["$", "$"], ["\\(", "\\)"]],
-        displayMath: [["$$", "$$"], ["\\[", "\\]"]],
-        processEscapes: true,
-        processEnvironments: true,
-        processRefs: false
-    });
-    return input => scanner.findMath(input);
-}
-
-function savedDocument(source) {
+function nativeDocument(document, data, settings) {
     let literal = false;
-    JSON.parse(source, (_key, value) => {
+    const envelope = JSON.parse(document, (_key, value) => {
         if (value?.mengsheeLatexLiteral === true) literal = true;
         return value;
     });
-    return {document: source, warnings: literal ? ["部分 LaTeX 片段按源码显示。"] : []};
+    if (envelope?.version !== 1 || !Array.isArray(envelope.value)) throw new Error("无法读取笔记的编辑数据。");
+    const saved = data.settings || {};
+    const typography = envelope.typography || {};
+    envelope.typography = {
+        bodyFont: typography.bodyFont ?? saved.bodyFont ?? "",
+        bodyPt: settings.fontSize,
+        mathFont: typography.mathFont ?? saved.mathFont ?? "mathjax-newcm",
+        mathPt: typography.mathPt === undefined ? (saved.mathFontSize ?? null) : typography.mathPt
+    };
+    return {document: JSON.stringify(envelope), warnings: literal ? [literalWarning] : []};
 }
 
-async function loadRequest(editor, data, settings, findMath) {
+function importedDocument(source, data, settings) {
+    const imported = importLatexDocument(source);
+    const normalized = nativeDocument(imported.document, data, settings);
+    return {document: normalized.document, warnings: imported.warnings};
+}
+
+function readNote(data, settings, load = () => {}) {
     if (data.document) {
         try {
-            const saved = savedDocument(data.document);
-            await editor.load({ ...settings, document: saved.document, latex: "" });
-            return saved.warnings;
+            const saved = nativeDocument(data.document, data, settings);
+            load(saved.document);
+            return saved;
         } catch {
-            const recovered = importLatexDocument(data.source || "", findMath);
-            await editor.load({ ...settings, document: recovered.document, latex: "" });
-            return ["已从 LaTeX 源码恢复笔记。", ...recovered.warnings];
+            const recovered = importedDocument(data.source || "", data, settings);
+            load(recovered.document);
+            return {...recovered, warnings: ["已从 LaTeX 源码恢复笔记。", ...recovered.warnings]};
         }
     }
-    const imported = importLatexDocument(data.source || "", findMath);
-    await editor.load({ ...settings, document: imported.document, latex: "" });
-    return imported.warnings;
+    const imported = importedDocument(data.source || "", data, settings);
+    load(imported.document);
+    return imported;
 }
 
-// Used by both the editor and the separate print document for a failed formula.
-globalThis.mengsheeRenderLiteralMath = (container, source, detail) => {
-    const code = container.ownerDocument.createElement("code");
-    code.textContent = source;
-    code.title = detail || "此公式按 LaTeX 源码显示";
-    code.style.fontFamily = "monospace";
-    code.style.whiteSpace = "pre-wrap";
-    code.style.overflowWrap = "anywhere";
-    container.replaceChildren(code);
-};
+function settingsWithTypography(settings, document) {
+    const {bodyPt, bodyFont, mathFont, mathPt} = JSON.parse(document).typography;
+    return {...settings, fontSize: bodyPt, bodyFont, mathFont, mathFontSize: mathPt};
+}
+
+function sourceFromEditor(session, document) {
+    const latex = session.editor.exportLatex();
+    return latex === session.baselineLatex ? session.source : restoreLiteralLatex(latex, document);
+}
+
+function settingsFromSnapshot(session, {version, kind, document, equationNumberOffset, ...settings}) {
+    // Preserve widths of legacy notes that exceed the SDK editor's outer limit.
+    if (settings.layoutWidthPt === session.editorWidth && settings.paddingPt === session.settings.paddingPt) {
+        settings.layoutWidthPt = session.settings.layoutWidthPt;
+    }
+    return {...settings, verticalAlign: session.settings.verticalAlign};
+}
 
 function sessionArgs(sessionId) {
     return sessionId === undefined ? {} : {sessionId};
 }
 
-async function print(editor, source, sourceRequired, sessionId) {
-    const block = await editor.exportBlock();
-    // The export has already sized the annotation to its content. Chromium
-    // can emit another blank page for overflow outside that measured sheet.
-    const html = block.html.replace("</head>",
+function innerWidth(settings) {
+    return settings.layoutWidthPt - 2 * settings.paddingPt;
+}
+
+async function printLayout(renderer, document, settings, widthPt) {
+    const block = renderer.block;
+    renderer.block = null;
+    try {
+        // The PDF appearance contains only the note's content. Qt draws its frame.
+        return await block.render({...settings, document, layoutWidthPt: widthPt, paddingPt: 0, fillColor: "", borderWidthPt: 0});
+    } catch {
+        // The SDK block renderer rejects malformed formulas. Use the literal policy below.
+    } finally {
+        // MathJax definitions persist within a block iframe. Give each note its own.
+        block.dispose();
+    }
+
+    const literal = renderer.literal ??= await createPrintRenderer(sdkOptions);
+    const output = await literal.document(document, {widthPt}, {
+        invalidFormula: "literal",
+        background: "transparent",
+        paragraphSpacing: "compact",
+        lineSpacing: settings.lineSpacing,
+        textColor: settings.color
+    });
+    const parsed = new DOMParser().parseFromString(output, "text/html");
+    const heightPt = Number(parsed.querySelector('meta[name="vn-page-height-pt"]')?.content);
+    // The SDK measured the annotation to its content. Stock print layout may
+    // emit a blank trailing page for vertical paint overflow below that box.
+    const html = output.replace("</head>",
         "<style>@media print { html, body { overflow-y: clip !important; overflow-x: visible !important; } }</style></head>");
+    return {html, heightPt};
+}
+
+async function print(renderer, source, document, settings, sessionId) {
+    const widthPt = innerWidth(settings);
+    renderer.block ??= await createBlockRenderer(sdkOptions);
+    const {html, heightPt} = await printLayout(renderer, document, settings, widthPt);
+    if (!inRange(heightPt, 1, 14400)) throw new Error("无法测量 LaTeX 批注的排版高度。");
     await invoke("latex_print", {
         ...sessionArgs(sessionId),
         html,
-        widthPt: block.layoutWidthPt - 2 * block.paddingPt,
-        heightPt: block.contentHeightPt,
-        result: {
-            source: sourceRequired ? block.latex : source,
-            document: block.document,
-            settings: settingsOf(block)
-        }
+        widthPt,
+        heightPt,
+        result: {source, document, settings}
     });
 }
 
-function installEditor(editor, findMath) {
+function installEditor(renderer) {
+    const panel = get("officeBlockPanel");
+    const editorMount = get("editorMount");
     const status = get("blockStatus");
     const saveButton = get("officeSave");
     const closeButton = get("officeCancel");
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = "mengshee-adapter.css";
-    document.head.append(style);
-    get("officeBlockPanel").querySelector("header strong").textContent = "LaTeX 笔记";
-    saveButton.textContent = "写入 PDF";
-    closeButton.textContent = "关闭";
-
-    const sourceButton = document.createElement("button");
-    sourceButton.type = "button";
-    sourceButton.textContent = "LaTeX 源码";
-    closeButton.before(sourceButton);
-
-    const sourceDialog = document.createElement("dialog");
-    sourceDialog.className = "mengshee-source";
-    sourceDialog.setAttribute("aria-labelledby", "mengsheeSourceTitle");
-    sourceDialog.innerHTML = '<h2 id="mengsheeSourceTitle">笔记源码</h2><textarea aria-label="LaTeX 源码" spellcheck="false"></textarea><p role="status"></p><form method="dialog"><button>返回编辑器</button><button type="button">应用源码</button></form>';
-    document.body.append(sourceDialog);
-    const sourceText = sourceDialog.querySelector("textarea");
-    const sourceStatus = sourceDialog.querySelector("p");
-    const applySource = sourceDialog.querySelector("button[type=button]");
-
-    const closeDialog = document.createElement("dialog");
-    closeDialog.className = "mengshee-close";
-    closeDialog.setAttribute("aria-labelledby", "mengsheeCloseTitle");
-    closeDialog.innerHTML = '<h2 id="mengsheeCloseTitle">写入这条笔记的修改？</h2><form method="dialog"><button value="continue" autofocus>继续编辑</button><button value="discard">放弃修改</button><button value="save">写入 PDF</button></form>';
-    document.body.append(closeDialog);
-
+    const sourceButton = get("noteSource");
+    const sourceDialog = get("sourceDialog");
+    const sourceText = get("sourceText");
+    const sourceStatus = get("sourceStatus");
+    const applySource = get("applySource");
+    const closeDialog = get("closeDialog");
     let active = null;
 
-    function loaded(session, warnings) {
-        session.ready = true;
-        saveButton.disabled = false;
-        status.textContent = warnings.length > 1 ? "部分 LaTeX 片段按源码显示。" : warnings[0] || "";
+    function showWarnings(warnings) {
+        status.textContent = warnings[0] || "";
         status.title = warnings.join("\n");
+    }
+
+    function setBusy(session, busy) {
+        session.busy = busy;
+        if (active !== session) return;
+        sourceButton.disabled = busy;
+        applySource.disabled = busy;
+        saveButton.disabled = busy || !session.ready;
+        session.editor.frame.inert = busy;
     }
 
     function release(session) {
         if (active !== session) return;
         active = null;
+        editorMount.inert = true;
         closeDialog.returnValue = "continue";
         if (closeDialog.open) closeDialog.close();
         if (sourceDialog.open) sourceDialog.close();
         sourceText.value = "";
         sourceStatus.textContent = "";
-        status.textContent = "";
-        status.title = "";
+        showWarnings([]);
         saveButton.disabled = true;
-        applySource.disabled = false;
     }
+
     async function work(session, operation) {
-        session.busy = true;
+        setBusy(session, true);
         session.pending = Promise.resolve().then(operation);
         try {
             return await session.pending;
         } finally {
             session.pending = null;
-            session.busy = false;
+            setBusy(session, false);
         }
     }
+
     async function complete(session, operation) {
         if (active !== session || session.busy) return;
-        saveButton.disabled = true;
         try {
             await work(session, operation);
             release(session);
             session.resolve();
         } catch (error) {
-            if (active === session) {
-                status.textContent = message(error);
-                saveButton.disabled = !session.ready;
-            }
+            if (active === session) status.textContent = message(error);
         }
     }
+
     async function save() {
         const session = active;
         if (!session?.ready || session.busy) return;
         status.textContent = "正在生成 PDF 批注…";
-        await complete(session, () => print(editor, session.source, editor.isDirty(), session.sessionId));
+        await complete(session, async () => {
+            const snapshot = session.editor.saveBlock();
+            const document = snapshot.document;
+            const source = sourceFromEditor(session, document);
+            const settings = settingsFromSnapshot(session, snapshot);
+            await print(renderer, source, document, settings, session.sessionId);
+        });
     }
+
+    function cancel(session) {
+        return complete(session, () => invoke("latex_cancel", sessionArgs(session.sessionId)));
+    }
+
     async function close() {
         const session = active;
         if (!session || session.busy) return;
-        if ((session.ready && (session.sourceChanged || editor.isDirty())) || (sourceDialog.open && sourceText.value !== session.originalSource)) {
+        if (session.sourceChanged || session.editor.isDirty()
+            || (sourceDialog.open && sourceText.value !== session.originalSource)) {
             if (!closeDialog.open) {
                 closeDialog.returnValue = "continue";
                 closeDialog.showModal();
             }
         } else {
-            await complete(session, () => invoke("latex_cancel", sessionArgs(session.sessionId)));
+            await cancel(session);
         }
     }
+
     closeDialog.addEventListener("close", () => {
         const session = active;
         if (!session) return;
@@ -203,7 +241,7 @@ function installEditor(editor, findMath) {
                 if (active === session) await save();
             })();
         } else if (closeDialog.returnValue === "discard") {
-            void complete(session, () => invoke("latex_cancel", sessionArgs(session.sessionId)));
+            void cancel(session);
         }
     });
     closeButton.onclick = () => void close();
@@ -221,39 +259,50 @@ function installEditor(editor, findMath) {
         session.resolve();
     };
 
-    sourceButton.onclick = async () => {
+    sourceButton.onclick = () => {
         const session = active;
-        if (!session || session.busy || sourceDialog.open) return;
+        if (!session?.ready || session.busy || sourceDialog.open) return;
         sourceStatus.textContent = "";
         try {
-            session.originalSource = session.ready && editor.isDirty()
-                ? await work(session, async () => (await editor.exportBlock(false)).latex) : session.source;
+            session.originalSource = sourceFromEditor(session, session.editor.saveBlock().document);
+            sourceText.value = session.originalSource;
+            sourceDialog.showModal();
+            sourceText.focus();
         } catch (error) {
-            // Existing formulas retain their own source dialog for repairing errors.
-            if (active === session) status.textContent = message(error);
-            return;
+            status.textContent = message(error);
         }
-        if (active !== session) return;
-        sourceText.value = session.originalSource;
-        sourceDialog.showModal();
-        sourceText.focus();
     };
+
+    async function finishLoad(session, warnings) {
+        const {editor} = session;
+        try {
+            await editor.settle();
+        } catch (error) {
+            // The public print API can preserve unrenderable formulas as
+            // literal source. Leave the document editable when preview fails.
+            warnings = [...warnings, message(error)];
+        }
+        editor.markSaved(editor.save());
+        session.baselineLatex = editor.exportLatex();
+        return warnings;
+    }
+
     async function apply(session) {
         if (active !== session || session.busy) return false;
         const updated = sourceText.value;
-        if (session.ready && updated === session.originalSource) {
+        if (updated === session.originalSource) {
             sourceDialog.close();
             return true;
         }
-        applySource.disabled = true;
         try {
-            const imported = importLatexDocument(updated, findMath);
-            await work(session, async () => {
-                const input = session.ready ? {...session.settings, ...settingsOf(await editor.exportBlock(false))} : session.settings;
-                if (active === session) await editor.load({ ...input, document: imported.document, latex: "" });
+            const warnings = await work(session, async () => {
+                const snapshot = session.editor.saveBlock();
+                const imported = importLatexDocument(updated);
+                session.editor.loadBlock({...snapshot, document: imported.document});
+                return finishLoad(session, imported.warnings);
             });
             if (active !== session) return false;
-            loaded(session, imported.warnings);
+            showWarnings(warnings);
             session.source = updated;
             session.sourceChanged = true;
             sourceDialog.close();
@@ -261,30 +310,29 @@ function installEditor(editor, findMath) {
         } catch (error) {
             if (active === session) sourceStatus.textContent = message(error);
             return false;
-        } finally {
-            if (active === session) applySource.disabled = false;
         }
     }
     applySource.onclick = () => { if (active) void apply(active); };
 
-    return async ({data, sessionId}, persistent) => {
-        const settings = initialSettings(data, false);
-        const session = {sessionId, settings, source: data.source || "", sourceChanged: false, originalSource: "", ready: false, busy: true};
+    panel.hidden = false;
+    return async ({data, sessionId}, editor, persistent) => {
+        const settings = initialSettings(data);
+        const editorWidth = Math.min(14400, settings.layoutWidthPt);
+        const session = {sessionId, editor, settings, editorWidth, source: data.source || "", sourceChanged: false, ready: false};
         const finished = new Promise(resolve => { session.resolve = resolve; });
         active = session;
-        saveButton.disabled = true;
+        editorMount.inert = false;
+        setBusy(session, true);
         try {
-            try {
-                const warnings = await loadRequest(editor, data, settings, findMath);
-                if (active === session) loaded(session, warnings);
-            } catch (error) {
-                if (active === session) {
-                    await editor.load({ ...settings, document: importLatexDocument("", findMath).document, latex: "" });
-                    if (active === session) status.textContent = message(error);
-                }
+            const note = readNote(data, settings, document => editor.loadBlock({...settings, layoutWidthPt: editorWidth, document}));
+            const warnings = await finishLoad(session, note.warnings);
+            if (editorWidth < settings.layoutWidthPt) warnings.unshift("预览宽度限于 14400 pt。保留原宽度，除非在编辑器中调整宽度或留白。");
+            session.ready = true;
+            setBusy(session, false);
+            if (active === session) {
+                showWarnings(warnings);
+                if (persistent) await invoke("latex_show", sessionArgs(sessionId));
             }
-            session.busy = false;
-            if (persistent && active === session) await invoke("latex_show", sessionArgs(sessionId));
             await finished;
         } catch (error) {
             if (active === session) throw error;
@@ -295,71 +343,56 @@ function installEditor(editor, findMath) {
     };
 }
 
-async function processRequest(request, editor, findMath, edit, persistent) {
-    const {mode, data, sessionId} = request;
-    if (mode === "render") {
-        const settings = initialSettings(data, true);
-        await loadRequest(editor, data, settings, findMath);
-        await print(editor, data.source || "", false, sessionId);
+async function processRequest(request, renderer, editor, edit, persistent) {
+    const {data, mode, sessionId} = request;
+    if (mode === "edit") {
+        await edit(request, editor, persistent);
     } else {
-        await edit(request, persistent);
+        const settings = initialSettings(data);
+        const {document} = readNote(data, settings);
+        await print(renderer, data.source || "", document, settingsWithTypography(settings, document), sessionId);
     }
 }
 
-// Open the reference engine once per WebView. Rendering a small representative
-// note loads the equation fonts and first export paths before a real request.
-async function warmEditor(editor, findMath) {
-    const sample = {source: "Mengshee \\(\\frac{1}{2}\\)"};
-    const settings = initialSettings(sample, true);
+async function warmRenderer(renderer) {
+    const sample = {source: "LaTeX \\(\\frac{1}{2}\\)"};
+    const settings = initialSettings(sample);
     try {
-        await loadRequest(editor, sample, settings, findMath);
-        await editor.exportBlock();
+        const {document} = readNote(sample, settings);
+        await renderer.render({...settings, document});
     } catch {
-        // A speculative render is optional. A real request can retry it.
+        // Preloading is speculative. Report rendering failures on real notes.
     }
-    await editor.load({});
 }
 
-async function captureMathSessionState() {
-    const math = window.MathJax;
-    await math.startup.promise;
-    const tex = math.startup.document.inputJax[0].parseOptions;
-    // MathJax's TeX reset clears equation labels and counters. Its extension
-    // tables also contain definitions that must be scoped to a single note.
-    const maps = ["new-Command", "new-Delimiter", "new-Environment"].map(name => tex.handlers.retrieve(name)?.map);
-    maps.push(tex.packageData.get("color")?.model?.userColors);
-    if (maps.some(map => !(map instanceof Map)) || !math.whenReady || !math.texReset) {
-        throw new Error("无法在预加载的编辑器中隔离 LaTeX 笔记。");
-    }
-    const baseline = await math.whenReady(() => maps.map(map => [...map]));
-    return () => math.whenReady(() => {
-        math.texReset(0);
-        maps.forEach((map, index) => {
-            map.clear();
-            for (const [key, value] of baseline[index]) map.set(key, value);
-        });
-    });
-}
-
-async function serve(role, editor, findMath) {
-    const edit = role === "edit" ? installEditor(editor, findMath) : undefined;
-    await warmEditor(editor, findMath);
-    const resetMath = await captureMathSessionState();
-    await invoke("latex_ready");
-    for (;;) {
-        const request = await invoke("latex_next_request");
-        if (!request) return;
-        try {
-            if (request.mode !== role) throw new Error("LaTeX 编辑器收到不匹配的会话。");
-            await processRequest(request, editor, findMath, edit, true);
-        } catch (error) {
-            await invoke("latex_fail", {...sessionArgs(request.sessionId), error: message(error)});
-        } finally {
-            // The window is already hidden. Reset the model and transient
-            // editor settings before accepting a second document.
-            await editor.load({});
-            await resetMath();
+async function serve(role, renderer) {
+    const edit = role === "edit" ? installEditor(renderer) : undefined;
+    let editor;
+    try {
+        [, editor] = await Promise.all([
+            warmRenderer(renderer.block),
+            edit && mountBlockEditor(get("editorMount"), sdkOptions)
+        ]);
+        await invoke("latex_ready");
+        for (;;) {
+            const request = await invoke("latex_next_request");
+            if (!request) return;
+            try {
+                if (request.mode !== role) throw new Error("LaTeX 编辑器收到不匹配的会话。");
+                await processRequest(request, renderer, editor, edit, true);
+            } catch (error) {
+                await invoke("latex_fail", {...sessionArgs(request.sessionId), error: message(error)});
+            }
+            renderer.block ??= await createBlockRenderer(sdkOptions);
+            if (editor) {
+                // Each SDK frame owns its TeX definitions and transient UI.
+                // Replace it while the window is hidden, before the next note.
+                editor.dispose();
+                editor = await mountBlockEditor(get("editorMount"), sdkOptions);
+            }
         }
+    } finally {
+        editor?.dispose();
     }
 }
 
@@ -367,14 +400,22 @@ let initial;
 window.mengsheeLatexClose = () => invoke("latex_cancel", sessionArgs(initial?.sessionId));
 try {
     initial = await invoke("latex_request");
-    await import("./document.js");
-    const editor = window.Tormulaext;
-    const findMath = finder();
-    if (initial.mode === "warm") {
-        await serve(initial.data.role, editor, findMath);
-    } else {
-        const edit = initial.mode === "edit" ? installEditor(editor, findMath) : undefined;
-        await processRequest(initial, editor, findMath, edit, false);
+    const renderer = {block: await createBlockRenderer(sdkOptions), literal: null};
+    try {
+        if (initial.mode === "warm") {
+            await serve(initial.data.role, renderer);
+        } else {
+            const edit = initial.mode === "edit" ? installEditor(renderer) : undefined;
+            const editor = edit && await mountBlockEditor(get("editorMount"), sdkOptions);
+            try {
+                await processRequest(initial, renderer, editor, edit, false);
+            } finally {
+                editor?.dispose();
+            }
+        }
+    } finally {
+        renderer.block?.dispose();
+        renderer.literal?.dispose();
     }
 } catch (error) {
     await invoke("latex_fail", {...sessionArgs(initial?.sessionId), error: message(error)});

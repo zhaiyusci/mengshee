@@ -7,11 +7,12 @@
     "test": "node --test tests/*.test.cjs",
     "vendor:mathjax": "node scripts/vendor-mathjax.cjs",
     "vendor:latex-editor": "node scripts/vendor-latex-editor.cjs",
-    "dev": "npm run vendor:mathjax && npm run vendor:latex-editor -- --optional && tauri dev",
-    "build": "npm run vendor:mathjax && npm run vendor:latex-editor -- --optional && tauri build"
+    "dev": "npm run vendor:mathjax && npm run vendor:latex-editor && tauri dev",
+    "build": "npm run vendor:mathjax && npm run vendor:latex-editor && tauri build"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.4"
+    "@tauri-apps/cli": "^2.12.4",
+    "vulgar-sdk": "https://github.com/zhaiyusci/vulgar-sdk/releases/download/v0.2.1/vulgar-sdk-0.2.1.tgz"
   },
   "dependencies": {
     "mathjax": "^3.2.2"

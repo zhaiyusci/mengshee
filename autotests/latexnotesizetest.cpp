@@ -44,7 +44,6 @@ public:
 
 namespace
 {
-const auto editorFixtureInput = QStringLiteral("\\LaTeX");
 const auto editorFixtureSource = QStringLiteral("Saved from the visual editor $x^2$");
 const auto editorFixtureDocument = QStringLiteral(R"json({"version":1,"value":[{"type":"p","children":[{"text":"Saved from the visual editor ","bold":true},{"type":"inline_equation","id":"x-squared","texExpression":"x^2","children":[{"text":""}]}]}]})json");
 
@@ -52,8 +51,11 @@ int runEditorFixture(const QString &directory, bool interactive)
 {
     const QDir session(directory);
     QFile request(session.filePath(QStringLiteral("request.json")));
-    if (!request.open(QIODevice::ReadOnly) ||
-        QJsonDocument::fromJson(request.readAll()).object().value(QStringLiteral("source")).toString() != editorFixtureInput) {
+    if (!request.open(QIODevice::ReadOnly)) {
+        return 1;
+    }
+    const auto initialSource = QJsonDocument::fromJson(request.readAll()).object().value(QStringLiteral("source"));
+    if (!initialSource.isString() || !initialSource.toString().isEmpty()) {
         return 1;
     }
 
@@ -410,10 +412,10 @@ private Q_SLOTS:
             QSKIP("Set MENGSHEE_TEST_MATHJAX=1 and MENGSHEE_LATEX_ENGINE=mathjax with the Tauri editor available");
         QCOMPARE(qEnvironmentVariable("MENGSHEE_LATEX_ENGINE"), QStringLiteral("mathjax"));
 
-        const auto defaultNote = LatexNoteUtils::renderAppearancePdf(QStringLiteral("\\LaTeX"), Qt::black, 360.0, 18.0);
-        QVERIFY2(defaultNote.ok && defaultNote.errorMessage.isEmpty(), qPrintable(defaultNote.errorMessage));
+        const auto logoNote = LatexNoteUtils::renderAppearancePdf(QStringLiteral("\\LaTeX"), Qt::black, 360.0, 18.0);
+        QVERIFY2(logoNote.ok && logoNote.errorMessage.isEmpty(), qPrintable(logoNote.errorMessage));
         Okular::Document starterAppearance(nullptr);
-        QCOMPARE(starterAppearance.openDocument(defaultNote.pdfFileName, QUrl::fromLocalFile(defaultNote.pdfFileName), QMimeDatabase().mimeTypeForFile(defaultNote.pdfFileName)),
+        QCOMPARE(starterAppearance.openDocument(logoNote.pdfFileName, QUrl::fromLocalFile(logoNote.pdfFileName), QMimeDatabase().mimeTypeForFile(logoNote.pdfFileName)),
                  Okular::Document::OpenSuccess);
         QCOMPARE(starterAppearance.pages(), 1u);
         QString starterError;
@@ -427,7 +429,7 @@ private Q_SLOTS:
                     ++starterInk;
             }
         }
-        QVERIFY2(starterInk > 10, "The default LaTeX note appearance is blank");
+        QVERIFY2(starterInk > 10, "The LaTeX logo appearance is blank");
 
         const QString source = QStringLiteral("\\textbf{Editable MathJax prose with an inline formula }$\\textcolor{red}{\\frac{1}{2}}$.\n"
                                               "\\[\\textcolor{blue}{\\sum_{n=1}^{4} n}\\]");
@@ -534,6 +536,9 @@ private Q_SLOTS:
                               "\\[\\textcolor{blue}{\\frac{5}{6}}\\]\n"
                               "Prose after.")
             << QStringList {QStringLiteral("Malformed $"), QStringLiteral("x."), QStringLiteral("Prose after.")};
+        QTest::newRow("unmatched-brace")
+            << QStringLiteral("Malformed $\\frac{1}{$ then $\\textcolor{blue}{\\frac{7}{8}}$. Prose after.")
+            << QStringList {QStringLiteral("\\frac{1}{"), QStringLiteral("then"), QStringLiteral("Prose after.")};
     }
 
     void mathJaxAppearanceRecovers()
@@ -569,6 +574,60 @@ private Q_SLOTS:
             }
         }
         QVERIFY(fractionVisible);
+    }
+
+    void mathJaxBlockStyleUsesInnerPdfWidth()
+    {
+        if (qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 and MENGSHEE_LATEX_ENGINE=mathjax with the Tauri editor available");
+        QCOMPARE(qEnvironmentVariable("MENGSHEE_LATEX_ENGINE"), QStringLiteral("mathjax"));
+
+        const QString document = QString::fromUtf8(R"json({"version":1,"value":[
+            {"type":"p","children":[{"text":"Tall"}]},
+            {"type":"p","children":[{"text":""},
+                {"type":"inline_equation","id":"fira-fraction","display":false,"numbered":false,"texExpression":"\\frac{7}{8}","children":[{"text":""}]},
+                {"text":""}]}]})json");
+        const QJsonObject settings {{QStringLiteral("layoutWidthPt"), 425}, {QStringLiteral("paddingPt"), 12.75},
+                                    {QStringLiteral("borderWidthPt"), 4}, {QStringLiteral("borderColor"), QStringLiteral("#b02020")},
+                                    {QStringLiteral("fontSize"), 112}, {QStringLiteral("bodyFont"), QStringLiteral("Mengshee Missing Font, monospace")},
+                                    {QStringLiteral("mathFont"), QStringLiteral("mathjax-fira")}, {QStringLiteral("mathFontSize"), 32}};
+        const QString editorData = QString::fromUtf8(QJsonDocument(QJsonObject {{QStringLiteral("document"), document}, {QStringLiteral("settings"), settings}}).toJson(QJsonDocument::Compact));
+        const QString source = QStringLiteral("Fallback source for the saved note");
+        constexpr double innerWidth = 318.375;
+        const auto large = LatexNoteUtils::renderAppearancePdf(source, Qt::black, innerWidth, 112.0, editorData);
+        QVERIFY2(large.ok && large.errorMessage.isEmpty(), qPrintable(large.errorMessage));
+        // The annotation paints its own padding and border. Only the inner
+        // width belongs to the appearance PDF, subject to WebView2 rounding.
+        QVERIFY2(qAbs(large.pdfSizePoints.width() - innerWidth) <= 0.75, qPrintable(QString::number(large.pdfSizePoints.width())));
+
+        const auto smaller = LatexNoteUtils::renderAppearancePdf(source, Qt::black, innerWidth, 72.0, editorData);
+        QVERIFY2(smaller.ok && smaller.errorMessage.isEmpty(), qPrintable(smaller.errorMessage));
+        QVERIFY(large.pdfSizePoints.height() > smaller.pdfSizePoints.height() + 35.0);
+
+        Okular::Document appearance(nullptr);
+        QCOMPARE(appearance.openDocument(large.pdfFileName, QUrl::fromLocalFile(large.pdfFileName), QMimeDatabase().mimeTypeForFile(large.pdfFileName)),
+                 Okular::Document::OpenSuccess);
+        QCOMPARE(appearance.pages(), 1u);
+        appearance.requestTextPage(0);
+        QTRY_VERIFY(appearance.page(0)->hasTextPage());
+        QVERIFY(appearance.page(0)->text().contains(QStringLiteral("Tall")));
+        QVERIFY(!appearance.page(0)->text().contains(source));
+    }
+
+    void mathJaxBlockAppearanceUsesMeasuredHeight()
+    {
+        if (qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 and MENGSHEE_LATEX_ENGINE=mathjax with the Tauri editor available");
+        QCOMPARE(qEnvironmentVariable("MENGSHEE_LATEX_ENGINE"), QStringLiteral("mathjax"));
+
+        const QJsonObject settings {{QStringLiteral("paddingPt"), 3}, {QStringLiteral("borderWidthPt"), 1},
+                                    {QStringLiteral("borderColor"), QStringLiteral("#ff0000")}, {QStringLiteral("fillColor"), QStringLiteral("#ffff00")}};
+        const QString editorData = QString::fromUtf8(QJsonDocument(QJsonObject {{QStringLiteral("settings"), settings}}).toJson(QJsonDocument::Compact));
+        const auto appearance = LatexNoteUtils::renderAppearancePdf(QStringLiteral("\\(\\LaTeX\\)"), Qt::black, 135., 10., editorData);
+        QVERIFY2(appearance.ok && appearance.errorMessage.isEmpty(), qPrintable(appearance.errorMessage));
+        // The SDK's 141 x 24 pt block includes 3 pt of padding on each side.
+        // The PDF appearance is just the 135 x 18 pt unpadded content.
+        QVERIFY2(qAbs(appearance.pdfSizePoints.height() - 18.) <= 1.5, qPrintable(QString::number(appearance.pdfSizePoints.height())));
     }
 
     void renderedFilesAreImmutable()

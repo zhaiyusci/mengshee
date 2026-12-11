@@ -307,6 +307,9 @@ static int runMengsheeApplication(int argc, char **argv)
     const bool forceNewProcess = selectLatexEngine || parser.isSet(newProcessOption);
 
 #ifdef Q_OS_WIN
+    if (qEnvironmentVariableIsEmpty("MENGSHEE_LATEX_ENGINE")) {
+        qputenv("MENGSHEE_LATEX_ENGINE", MENGSHEE_DEFAULT_LATEX_ENGINE);
+    }
     if (parser.isSet(QStringLiteral("stemtex-service"))) return MengsheeMultifile::runRendererHost();
     if (parser.isSet(QStringLiteral("multifile-coordinator"))) return MengsheeMultifile::runCoordinator();
     if (parser.isSet(QStringLiteral("multifile-status"))) {

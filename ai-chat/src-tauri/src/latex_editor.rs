@@ -27,6 +27,9 @@ const PRINT_URL: &str = "http://latex-print.localhost/page";
 const READY_MESSAGE: &str = "mengshee-latex-print-ready";
 const PRINT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; \
     font-src data:; base-uri 'none'; form-action 'none'";
+const SDK_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: data:; \
+    worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
 const MAX_JSON: u64 = 6 * 1024 * 1024;
 const MAX_HTML: usize = 16 * 1024 * 1024;
 const MAX_PDF: u64 = 64 * 1024 * 1024;
@@ -282,6 +285,15 @@ fn run(mode: &'static str, service: Option<PathBuf>, session: Option<Session>) -
                 .skip_taskbar(mode == "render")
                 .data_directory(profile())
                 .on_navigation(is_local_editor_url)
+                .on_web_resource_request(|request, response| {
+                    let path = request.uri().path();
+                    if path.starts_with("/latex-editor/sdk/") && path.ends_with(".html")
+                        && Url::parse(&request.uri().to_string()).is_ok_and(|url| is_local_editor_url(&url))
+                    {
+                        // Frames need their own offline policy. Keep SDK assets unchanged.
+                        response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(SDK_CSP));
+                    }
+                })
                 .on_new_window(|_, _| NewWindowResponse::Deny);
             if visible {
                 if let Some(hwnd) = owner.filter(|hwnd| *hwnd != 0) {

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: data:; frame-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Mengshee · LaTeX 笔记</title>
+    <link rel="stylesheet" href="mengshee-adapter.css">
+    <script type="module" src="mengshee-adapter.js"></script>
+</head>
+<body>
+    <section id="officeBlockPanel" aria-label="LaTeX 批注操作" hidden>
+        <p id="blockStatus" role="status"></p>
+        <button id="noteSource" type="button" disabled>LaTeX 源码</button>
+        <button id="officeCancel" type="button">关闭</button>
+        <button id="officeSave" type="button" disabled>写入 PDF</button>
+    </section>
+    <main id="editorMount" inert></main>
+
+    <dialog id="sourceDialog" class="mengshee-source" aria-labelledby="sourceTitle">
+        <h2 id="sourceTitle">笔记源码</h2>
+        <textarea id="sourceText" aria-label="LaTeX 源码" spellcheck="false"></textarea>
+        <p id="sourceStatus" role="status"></p>
+        <form method="dialog">
+            <button>返回编辑器</button>
+            <button id="applySource" type="button">应用源码</button>
+        </form>
+    </dialog>
+    <dialog id="closeDialog" class="mengshee-close" aria-labelledby="closeTitle">
+        <h2 id="closeTitle">写入这条笔记的修改？</h2>
+        <form method="dialog">
+            <button value="continue" autofocus>继续编辑</button>
+            <button value="discard">放弃修改</button>
+            <button value="save">写入 PDF</button>
+        </form>
+    </dialog>
+</body>
+</html>
