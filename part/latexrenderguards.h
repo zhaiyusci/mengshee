@@ -23,7 +23,7 @@ enum class InputError {
 constexpr qint64 maxPdfBytes = 64 * 1024 * 1024;
 
 // Zero width/font size selects the renderer default. Source is never rewritten.
-InputError validateInput(const QString &source, double width, double fontSize);
+InputError validateInput(const QString &source, double width, double fontSize, bool allowEmptySource = false);
 
 // A bounded, readable regular file with a PDF signature, not full PDF validation
 // or a security boundary. Symbolic links are not accepted as render artifacts.

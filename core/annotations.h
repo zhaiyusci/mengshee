@@ -838,6 +838,15 @@ public:
     double latexFontSize() const;
 
     /**
+     * Stores the visual editor's compact JSON document and settings for this
+     * LaTeX stamp. Set contents() first. An empty string clears the data.
+     */
+    void setLatexEditorData(const QString &data);
+
+    /** Returns the visual editor data associated with the current source. */
+    QString latexEditorData() const;
+
+    /**
      * Sets the LaTeX text color.
      */
     void setLatexTextColor(const QColor &color);

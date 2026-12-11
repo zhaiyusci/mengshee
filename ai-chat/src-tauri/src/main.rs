@@ -7,6 +7,9 @@ use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
 use tauri::Manager;
 
+#[cfg(windows)]
+mod latex_editor;
+
 /// Everything the window needs is handed over by Mengshee when it starts it:
 /// this is the reader's own window, not a program that looks for a partner.
 #[derive(Clone)]
@@ -217,6 +220,11 @@ async fn bridge_request(method: String, params: serde_json::Value) -> Result<ser
 }
 
 fn main() {
+    #[cfg(windows)]
+    if latex_editor::run_if_requested() {
+        return;
+    }
+
     let launch = launch_info();
     log(&format!("start: document={}", launch.document));
     std::panic::set_hook(Box::new(|info| {

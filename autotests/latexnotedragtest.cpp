@@ -7,7 +7,9 @@
 #include "core/document.h"
 #include "core/page.h"
 #include <QApplication>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QLabel>
@@ -33,22 +35,29 @@ private Q_SLOTS:
         QTest::addColumn<bool>("leftHandle");
         QTest::addColumn<int>("previewBorder");
         QTest::addColumn<int>("appearanceRotation");
+        QTest::addColumn<bool>("mathJax");
         for (double padding : {3.0, 12.0}) {
             for (bool left : {false, true}) {
                 for (int border : {1, 4}) {
                     for (int rotation : {0, 90}) {
                         QTest::newRow(qPrintable(QStringLiteral("padding-%1-%2-border-%3-rotation-%4").arg(padding).arg(left ? "left" : "right").arg(border).arg(rotation)))
-                            << padding << left << border << rotation;
+                            << padding << left << border << rotation << false;
                     }
                 }
             }
         }
+        QTest::newRow("mathjax-render-on-release") << 3.0 << false << 0 << 0 << true;
     }
 
     void draggedPadding()
     {
-        if (qEnvironmentVariableIntValue("OKULAR_TEST_LATEX_ASYNC") != 1)
+        QFETCH(bool, mathJax);
+        if (mathJax && qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 to exercise WebView2 drag reflow");
+        if (!mathJax && qEnvironmentVariableIntValue("OKULAR_TEST_LATEX_ASYNC") != 1)
             QSKIP("Set OKULAR_TEST_LATEX_ASYNC=1 to run native drag/reflow integration tests");
+        if (mathJax)
+            QCOMPARE(qEnvironmentVariable("MENGSHEE_LATEX_ENGINE"), QStringLiteral("mathjax"));
         QFETCH(double, padding);
         QFETCH(bool, leftHandle);
         QFETCH(int, previewBorder);
@@ -73,7 +82,8 @@ private Q_SLOTS:
         auto *document = part.m_document;
         auto *note = new StampAnnotation;
         note->setBoundingRectangle({.2, .2, .75, .4});
-        note->setContents(QStringLiteral("\\global\\PreviewBorder=%1pt \\LaTeX{} national scientific foundation of China\n").arg(previewBorder));
+        note->setContents(mathJax ? QStringLiteral("A wrapping LaTeX note with an inline formula $x^2$. ")
+                                  : QStringLiteral("\\global\\PreviewBorder=%1pt \\LaTeX{} national scientific foundation of China\n").arg(previewBorder));
         note->setOkularLatex(true);
         note->setLatexNoteType(Annotation::LatexNoteBoxed);
         note->setLatexPadding(padding);
@@ -90,8 +100,19 @@ private Q_SLOTS:
             QTest::qWait(100);
         } while (timer.elapsed() < 60000);
         QVERIFY2(rendered.ok && rendered.errorMessage.isEmpty(), qPrintable(rendered.errorMessage));
-        QVERIFY2(rendered.pdfSizePoints.width() - 300.0 > previewBorder * 1.9, "The fixture must exercise the requested PDF preview border");
-        QVERIFY(LatexNoteUtils::updateLatexStampAnnotationAppearance(nullptr, document, 0, note, Qt::black, Qt::yellow, Qt::red, 300, true));
+        if (mathJax) {
+            // Seed a previous appearance with a different page width. Only
+            // the final handle position should determine the next width.
+            document->prepareToModifyAnnotationProperties(note);
+            note->setLatexLayoutWidth(rendered.pdfSizePoints.width() - 2.0);
+            note->setLatexAppearancePdfFileName(rendered.pdfFileName);
+            note->setBoundingRectangle(AnnotationFrame::withLocalSize(note->boundingRectangle(), document->pageSizeInPoints(0), note->appearanceRotation(),
+                                                                      rendered.pdfSizePoints + QSizeF(2 * padding, 2 * padding)));
+            document->modifyPageAnnotationProperties(0, note);
+        } else {
+            QVERIFY2(rendered.pdfSizePoints.width() - 300.0 > previewBorder * 1.9, "The fixture must exercise the requested PDF preview border");
+            QVERIFY(LatexNoteUtils::updateLatexStampAnnotationAppearance(nullptr, document, 0, note, Qt::black, Qt::yellow, Qt::red, 300, true));
+        }
         auto *view = part.m_pageView.data();
         auto *viewport = view->viewport();
         QTRY_VERIFY(view->displayedPageUncroppedSize(0).width() > 100);
@@ -109,13 +130,24 @@ private Q_SLOTS:
             QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, from);
             QMouseEvent move(QEvent::MouseMove, QPointF(to), QPointF(viewport->mapToGlobal(to)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
             QApplication::sendEvent(viewport, &move);
+            bool pendingBeforeRelease = false;
+            if (mathJax) {
+                for (QObject *child : document->children()) {
+                    if (auto *request = dynamic_cast<LatexNoteUtils::RenderRequest *>(child); request && request->isCurrent()) {
+                        pendingBeforeRelease = true;
+                    }
+                }
+            }
             QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, to);
+            QVERIFY2(!pendingBeforeRelease, "Moving the MathJax resize handle should only update the preview");
         };
         // Exercise the real mouse interaction and its asynchronous completion,
         // then compare it with an explicit edit at the same paragraph width.
         for (int delta : {-80, 45, -35}) {
             const auto before = note->boundingRectangle();
             const QString oldAppearance = note->latexAppearancePdfFileName();
+            const QDir appearanceDirectory(QFileInfo(oldAppearance).absolutePath());
+            const auto oldAppearanceCount = mathJax ? appearanceDirectory.entryList({QStringLiteral("*.pdf")}, QDir::Files).size() : 0;
             QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, position((before.left + before.right) / 2, (before.top + before.bottom) / 2));
             const bool vertical = appearanceRotation == 90;
             const QPoint handle = vertical ? position((before.left + before.right) / 2, leftHandle ? before.top : before.bottom)
@@ -124,11 +156,17 @@ private Q_SLOTS:
             drag(handle, handle + (vertical ? QPoint(0, movement) : QPoint(movement, 0)));
             QTRY_VERIFY_WITH_TIMEOUT(note->latexAppearancePdfFileName() != oldAppearance, 30000);
             const double layoutWidth = note->latexLayoutWidth();
-            const auto content = LatexNoteUtils::renderAppearancePdf(note->contents(), Qt::black, layoutWidth, 12);
-            QVERIFY2(content.ok && content.errorMessage.isEmpty(), qPrintable(content.errorMessage));
             const QSizeF actual = AnnotationFrame::localSize(note->boundingRectangle(), document->pageSizeInPoints(0), note->appearanceRotation());
             const double requestedWidth = vertical ? before.height() * 800.0 + delta * 800.0 / displayed.height()
                                                    : before.width() * 600.0 + delta * 600.0 / displayed.width();
+            if (mathJax) {
+                QCOMPARE(appearanceDirectory.entryList({QStringLiteral("*.pdf")}, QDir::Files).size(), oldAppearanceCount + 1);
+                QVERIFY(qAbs(layoutWidth + 2 * padding - requestedWidth) < .02);
+                QVERIFY(qAbs(actual.width() - requestedWidth) < .76);
+                continue;
+            }
+            const auto content = LatexNoteUtils::renderAppearancePdf(note->contents(), Qt::black, layoutWidth, 12);
+            QVERIFY2(content.ok && content.errorMessage.isEmpty(), qPrintable(content.errorMessage));
             QVERIFY2(qAbs(actual.width() - requestedWidth) < .02,
                      qPrintable(QStringLiteral("Released at width %1 pt, but settled at %2 pt").arg(requestedWidth).arg(actual.width())));
             const auto settled = note->boundingRectangle();
@@ -151,6 +189,9 @@ private Q_SLOTS:
             QVERIFY(qAbs(draggedRect.right - editedRect.right) * 600 < .002);
             QVERIFY(qAbs(draggedRect.bottom - editedRect.bottom) * 800 < .002);
             QCOMPARE(document->renderToImage(0, 144, true), draggedImage);
+        }
+        if (mathJax) {
+            return;
         }
         // Editing after a resize must keep the stored paragraph width. The
         // rendered PDF's preview border must not become new paragraph space.

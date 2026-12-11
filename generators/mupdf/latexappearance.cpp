@@ -68,6 +68,7 @@ void read(fz_context *ctx, pdf_annot *native, Okular::StampAnnotation *annotatio
     annotation->setLatexPadding(layout.value(QStringLiteral("paddingPt")).toDouble(Okular::LatexNoteGeometry::defaultPaddingPoints()));
     const auto style = root.value(QStringLiteral("style")).toObject();
     annotation->setLatexFontSize(style.value(QStringLiteral("fontSizePt")).toDouble());
+    annotation->setLatexEditorData(root.value(QStringLiteral("editorData")).toString());
     annotation->setLatexTextColor(QColor(style.value(QStringLiteral("textColor")).toString()));
     annotation->setLatexFillColor(QColor(style.value(QStringLiteral("fillColor")).toString()));
     annotation->setLatexBorderColor(QColor(style.value(QStringLiteral("borderColor")).toString()));
@@ -232,6 +233,9 @@ void write(fz_context *ctx, pdf_document *doc, pdf_annot *native, const Okular::
                                                                                                : QStringLiteral("plain")},
                       {QStringLiteral("layout"), layout},
                       {QStringLiteral("style"), style}};
+    if (const QString editorData = annotation->latexEditorData(); !editorData.isEmpty()) {
+        root.insert(QStringLiteral("editorData"), editorData);
+    }
     if (annotation->isNumberedCallout()) {
         root.insert(QStringLiteral("id"), annotation->numberedCalloutId());
         root.insert(QStringLiteral("order"), annotation->orderedCalloutNumber());

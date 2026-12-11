@@ -27,6 +27,7 @@ struct LatexRenderRequest {
     QColor textColor;
     double widthPoints = 0.0; // PDF points (1/72 inch); zero selects backend default.
     double fontSizePoints = 0.0; // TeX typographic points (1/72.27 inch); zero selects default.
+    QString editorData;
 };
 
 struct LatexBackendResult {

@@ -8,17 +8,82 @@
 #include "core/latexnotegeometry.h"
 #include "core/page.h"
 #include "core/page_p.h"
+#include "part/part.h"
 #include "settings.h"
+#include <KActionCollection>
+#include <QAbstractScrollArea>
+#include <QAction>
 #include <QApplication>
+#include <QDialog>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMimeDatabase>
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
+
+namespace Okular
+{
+class PartTest
+{
+public:
+    static Document *document(const Part &part)
+    {
+        return part.m_document;
+    }
+};
+}
+
+namespace
+{
+const auto editorFixtureInput = QStringLiteral("\\LaTeX");
+const auto editorFixtureSource = QStringLiteral("Saved from the visual editor $x^2$");
+const auto editorFixtureDocument = QStringLiteral(R"json({"version":1,"value":[{"type":"p","children":[{"text":"Saved from the visual editor ","bold":true},{"type":"inline_equation","id":"x-squared","texExpression":"x^2","children":[{"text":""}]}]}]})json");
+
+int runEditorFixture(const QString &directory, bool interactive)
+{
+    const QDir session(directory);
+    QFile request(session.filePath(QStringLiteral("request.json")));
+    if (!request.open(QIODevice::ReadOnly) ||
+        QJsonDocument::fromJson(request.readAll()).object().value(QStringLiteral("source")).toString() != editorFixtureInput) {
+        return 1;
+    }
+
+    // Exercise the actual file protocol and annotation import without opening a native editor.
+    {
+        QPdfWriter writer(session.filePath(QStringLiteral("appearance.pdf")));
+        writer.setResolution(72);
+        writer.setPageSize(QPageSize(QSizeF(120, 25), QPageSize::Point));
+        writer.setPageMargins(QMarginsF(), QPageLayout::Point);
+        QPainter painter(&writer);
+        if (!painter.isActive()) {
+            return 2;
+        }
+        painter.fillRect(QRectF(2, 2, 114, 20), interactive ? Qt::red : Qt::black);
+        if (!painter.end()) {
+            return 2;
+        }
+    }
+
+    const QJsonObject settings {{QStringLiteral("paddingPt"), 3}, {QStringLiteral("layoutWidthPt"), 126},
+                                {QStringLiteral("fontSize"), 13}, {QStringLiteral("borderWidthPt"), 0},
+                                {QStringLiteral("color"), QStringLiteral("#000000")}, {QStringLiteral("borderColor"), QStringLiteral("#000000")},
+                                {QStringLiteral("fillColor"), QString()}};
+    const QJsonObject reply {{QStringLiteral("source"), editorFixtureSource}, {QStringLiteral("document"), editorFixtureDocument},
+                             {QStringLiteral("settings"), settings}};
+    const QByteArray bytes = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+    QFile response(session.filePath(QStringLiteral("response.json")));
+    return response.open(QIODevice::WriteOnly) && response.write(bytes) == bytes.size() && response.flush() ? 0 : 3;
+}
+}
 
 class LatexNoteSizeTest : public QObject
 {
@@ -257,6 +322,255 @@ private Q_SLOTS:
         QVERIFY(note->latexAppearancePdfFileName().isEmpty());
     }
 
+    void mathJaxEditorCommitsFreshNote()
+    {
+        if (qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 to exercise the MathJax annotation action");
+
+        const QByteArray previousEngine = qgetenv("MENGSHEE_LATEX_ENGINE");
+        const QByteArray previousHelper = qgetenv("MENGSHEE_AI_CHAT");
+        const auto restoreEnvironment = qScopeGuard([&] {
+            if (previousEngine.isNull())
+                qunsetenv("MENGSHEE_LATEX_ENGINE");
+            else
+                qputenv("MENGSHEE_LATEX_ENGINE", previousEngine);
+            if (previousHelper.isNull())
+                qunsetenv("MENGSHEE_AI_CHAT");
+            else
+                qputenv("MENGSHEE_AI_CHAT", previousHelper);
+        });
+        qputenv("MENGSHEE_LATEX_ENGINE", QByteArrayLiteral("mathjax"));
+        qputenv("MENGSHEE_AI_CHAT", QCoreApplication::applicationFilePath().toUtf8());
+
+        Okular::Part part(nullptr, {});
+        part.widget()->resize(800, 600);
+        part.widget()->show();
+        QVERIFY(static_cast<KParts::ReadOnlyPart &>(part).openUrl(QUrl::fromLocalFile(m_pdf)));
+        auto *document = Okular::PartTest::document(part);
+        QVERIFY(document);
+        QTRY_COMPARE(document->pages(), 1u);
+        auto *pageView = part.widget()->findChild<QAbstractScrollArea *>(QStringLiteral("okular::pageView"));
+        QVERIFY(pageView);
+        auto *action = part.actionCollection()->action(QStringLiteral("annotation_add_latex_inline_note"));
+        QVERIFY(action);
+        QTRY_VERIFY(action->isEnabled());
+
+        // Report a commit error instead of leaving a headless test in a modal loop.
+        bool unexpectedDialog = false;
+        QTimer dismissDialog;
+        connect(&dismissDialog, &QTimer::timeout, [&] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                unexpectedDialog = true;
+                dialog->reject();
+            }
+        });
+        dismissDialog.start(20);
+        action->trigger();
+        QTest::qWait(100);
+        auto *viewport = pageView->viewport();
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, viewport->rect().center());
+        QTRY_COMPARE(document->page(0)->annotations().size(), 1);
+        const auto *note = document->page(0)->annotations().first();
+        QTRY_VERIFY(unexpectedDialog || note->contents() == editorFixtureSource);
+        QVERIFY2(!unexpectedDialog, "Writing the visual editor result opened an error dialog");
+        QVERIFY(QFile::exists(note->latexAppearancePdfFileName()));
+        QVERIFY(!note->latexEditorData().isEmpty());
+        const QString editorData = note->latexEditorData();
+        const auto editableState = QJsonDocument::fromJson(editorData.toUtf8()).object();
+        QCOMPARE(editableState.value(QStringLiteral("document")).toString(), editorFixtureDocument);
+        QCOMPARE(note->latexLayoutWidth(), 120.0);
+        QCOMPARE(note->latexFontSize(), 13.0);
+
+        const QString saved = m_directory.filePath(QStringLiteral("visual-editor-commit.pdf"));
+        QString error;
+        QVERIFY2(document->saveChanges(saved, &error), qPrintable(error));
+        Okular::Document reopened(nullptr);
+        QCOMPARE(reopened.openDocument(saved, QUrl::fromLocalFile(saved), QMimeDatabase().mimeTypeForFile(saved)), Okular::Document::OpenSuccess);
+        QCOMPARE(reopened.page(0)->annotations().size(), 1);
+        const auto *restored = reopened.page(0)->annotations().first();
+        QCOMPARE(restored->contents(), editorFixtureSource);
+        QCOMPARE(restored->latexEditorData(), editorData);
+
+        const QImage image = reopened.renderToImage(0, 72, true, &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        int redPixels = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor color = image.pixelColor(x, y);
+                if (color.red() > 180 && color.green() < 80 && color.blue() < 80)
+                    ++redPixels;
+            }
+        }
+        QVERIFY2(redPixels > 100, "The editor's PDF appearance did not survive writing and reopening the note");
+    }
+
+    void mathJaxAppearanceRoundTrip()
+    {
+        if (qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 and MENGSHEE_LATEX_ENGINE=mathjax with the Tauri editor available");
+        QCOMPARE(qEnvironmentVariable("MENGSHEE_LATEX_ENGINE"), QStringLiteral("mathjax"));
+
+        const auto defaultNote = LatexNoteUtils::renderAppearancePdf(QStringLiteral("\\LaTeX"), Qt::black, 360.0, 18.0);
+        QVERIFY2(defaultNote.ok && defaultNote.errorMessage.isEmpty(), qPrintable(defaultNote.errorMessage));
+        Okular::Document starterAppearance(nullptr);
+        QCOMPARE(starterAppearance.openDocument(defaultNote.pdfFileName, QUrl::fromLocalFile(defaultNote.pdfFileName), QMimeDatabase().mimeTypeForFile(defaultNote.pdfFileName)),
+                 Okular::Document::OpenSuccess);
+        QCOMPARE(starterAppearance.pages(), 1u);
+        QString starterError;
+        const QImage starterImage = starterAppearance.renderToImage(0, 72, false, &starterError);
+        QVERIFY2(!starterImage.isNull(), qPrintable(starterError));
+        int starterInk = 0;
+        for (int y = 0; y < starterImage.height(); ++y) {
+            for (int x = 0; x < starterImage.width(); ++x) {
+                const QColor color = starterImage.pixelColor(x, y);
+                if (color.alpha() > 170 && color.lightness() < 160)
+                    ++starterInk;
+            }
+        }
+        QVERIFY2(starterInk > 10, "The default LaTeX note appearance is blank");
+
+        const QString source = QStringLiteral("\\textbf{Editable MathJax prose with an inline formula }$\\textcolor{red}{\\frac{1}{2}}$.\n"
+                                              "\\[\\textcolor{blue}{\\sum_{n=1}^{4} n}\\]");
+        const QString visualDocument = QString::fromUtf8(R"json({"version":1,"value":[
+            {"type":"p","children":[{"text":"Editable MathJax prose with an inline formula ","bold":true},
+                {"type":"inline_equation","id":"inline-1","display":false,"numbered":false,"texExpression":"\\textcolor{red}{\\frac{1}{2}}","children":[{"text":""}]},
+                {"text":"."}]},
+            {"type":"p","children":[{"text":""},
+                {"type":"inline_equation","id":"display-1","display":true,"numbered":false,"texExpression":"\\textcolor{blue}{\\sum_{n=1}^{4} n}","children":[{"text":""}]},
+                {"text":""}]}]})json");
+        const QJsonObject settings {{QStringLiteral("bodyFont"), QStringLiteral("Arial")}, {QStringLiteral("mathFont"), QStringLiteral("mathjax-newcm")}};
+        const QJsonObject visualState {{QStringLiteral("document"), visualDocument}, {QStringLiteral("settings"), settings}};
+        const QString editorData = QString::fromUtf8(QJsonDocument(visualState).toJson(QJsonDocument::Compact));
+        constexpr double width = 180.0;
+        const auto rendered = LatexNoteUtils::renderAppearancePdf(source, Qt::black, width, 10.0);
+        QVERIFY2(rendered.ok && rendered.errorMessage.isEmpty(), qPrintable(rendered.errorMessage));
+        QVERIFY(rendered.pdfSizePoints.width() <= width + 2.0);
+        const auto narrow = LatexNoteUtils::renderAppearancePdf(source, Qt::black, 60.0, 10.0, editorData);
+        QVERIFY2(narrow.ok && narrow.errorMessage.isEmpty(), qPrintable(narrow.errorMessage));
+        QVERIFY(narrow.pdfSizePoints.width() <= 62.0);
+        QVERIFY(narrow.pdfSizePoints.height() > rendered.pdfSizePoints.height());
+
+        QFile appearanceFile(rendered.pdfFileName);
+        QVERIFY(appearanceFile.open(QIODevice::ReadOnly));
+        QCOMPARE(appearanceFile.read(5), QByteArray("%PDF-"));
+        appearanceFile.close();
+        Okular::Document appearance(nullptr);
+        QCOMPARE(appearance.openDocument(rendered.pdfFileName, QUrl::fromLocalFile(rendered.pdfFileName), QMimeDatabase().mimeTypeForFile(rendered.pdfFileName)),
+                 Okular::Document::OpenSuccess);
+        QCOMPARE(appearance.pages(), 1u);
+        appearance.requestTextPage(0);
+        QTRY_VERIFY(appearance.page(0)->hasTextPage());
+        QVERIFY(appearance.page(0)->text().contains(QStringLiteral("Editable MathJax prose")));
+
+        Okular::Document document(nullptr);
+        QVERIFY(openFixture(document, QSizeF(72, 72), 0));
+        auto *note = new Okular::StampAnnotation;
+        note->setOkularLatex(true);
+        note->setLatexNoteType(Okular::Annotation::LatexNotePlain);
+        note->setStampIconName(QStringLiteral("latex-notes"));
+        note->setContents(source);
+        note->setLatexEditorData(editorData);
+        const QString storedEditorData = note->latexEditorData();
+        QVERIFY(!storedEditorData.isEmpty());
+        note->setLatexLayoutWidth(width);
+        note->setLatexAppearancePdfFileName(rendered.pdfFileName);
+        note->setBoundingRectangle(Okular::AnnotationFrame::withLocalSize({0.1, 0.1, 0.5, 0.3}, document.pageSizeInPoints(0), 0, rendered.pdfSizePoints));
+        document.addPageAnnotation(0, note);
+
+        // Undo takes the same property snapshot as edits from the visual editor.
+        document.prepareToModifyAnnotationProperties(note);
+        note->setContents(QStringLiteral("Replaced source"));
+        QVERIFY(note->latexEditorData().isEmpty());
+        document.modifyPageAnnotationProperties(0, note);
+        document.undo();
+        QCOMPARE(note->contents(), source);
+        QCOMPARE(note->latexEditorData(), storedEditorData);
+        document.redo();
+        QCOMPARE(note->contents(), QStringLiteral("Replaced source"));
+        QVERIFY(note->latexEditorData().isEmpty());
+        document.undo();
+
+        const QString saved = m_directory.filePath(QStringLiteral("mathjax-note.pdf"));
+        QString error;
+        QVERIFY2(document.saveChanges(saved, &error), qPrintable(error));
+        Okular::Document reopened(nullptr);
+        QCOMPARE(reopened.openDocument(saved, QUrl::fromLocalFile(saved), QMimeDatabase().mimeTypeForFile(saved)), Okular::Document::OpenSuccess);
+        QCOMPARE(reopened.page(0)->annotations().size(), 1);
+        const auto *restored = reopened.page(0)->annotations().first();
+        QVERIFY(LatexNoteUtils::annotationIsLatex(restored));
+        QCOMPARE(restored->contents(), source);
+        QCOMPARE(restored->latexLayoutWidth(), width);
+        QCOMPARE(restored->latexEditorData(), storedEditorData);
+
+        const QImage image = reopened.renderToImage(0, 144, true, &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        bool inlineFormulaVisible = false;
+        bool displayFormulaVisible = false;
+        for (int y = 0; y < image.height() && !(inlineFormulaVisible && displayFormulaVisible); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor color = image.pixelColor(x, y);
+                inlineFormulaVisible |= color.red() > 180 && color.green() < 100 && color.blue() < 100;
+                displayFormulaVisible |= color.blue() > 180 && color.green() < 100 && color.red() < 100;
+            }
+        }
+        QVERIFY(inlineFormulaVisible);
+        QVERIFY(displayFormulaVisible);
+    }
+
+    void mathJaxAppearanceRecovers_data()
+    {
+        QTest::addColumn<QString>("source");
+        QTest::addColumn<QStringList>("visibleText");
+        QTest::newRow("unknown-commands")
+            << QStringLiteral("Prose before \\mengsheeUnsupportedProse{ProseArgument}.\n"
+                              "Math before $\\mengsheeUnsupportedMath{MathArgument}$.\n"
+                              "\\[\\textcolor{blue}{\\frac{3}{4}}\\]\n"
+                              "Prose after.")
+            << QStringList {QStringLiteral("Prose before"), QStringLiteral("\\mengsheeUnsupportedProse{ProseArgument}"),
+                            QStringLiteral("Math before"), QStringLiteral("\\mengsheeUnsupportedMath{MathArgument}"),
+                            QStringLiteral("Prose after.")};
+        QTest::newRow("unmatched-delimiter")
+            << QStringLiteral("Malformed $x.\n"
+                              "\\[\\textcolor{blue}{\\frac{5}{6}}\\]\n"
+                              "Prose after.")
+            << QStringList {QStringLiteral("Malformed $"), QStringLiteral("x."), QStringLiteral("Prose after.")};
+    }
+
+    void mathJaxAppearanceRecovers()
+    {
+        if (qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 and MENGSHEE_LATEX_ENGINE=mathjax with the Tauri editor available");
+        QCOMPARE(qEnvironmentVariable("MENGSHEE_LATEX_ENGINE"), QStringLiteral("mathjax"));
+        QFETCH(QString, source);
+        QFETCH(QStringList, visibleText);
+
+        const auto rendered = LatexNoteUtils::renderAppearancePdf(source, Qt::black, 560.0, 14.0);
+        QVERIFY2(rendered.ok && rendered.errorMessage.isEmpty(), qPrintable(rendered.errorMessage));
+        Okular::Document appearance(nullptr);
+        QCOMPARE(appearance.openDocument(rendered.pdfFileName, QUrl::fromLocalFile(rendered.pdfFileName), QMimeDatabase().mimeTypeForFile(rendered.pdfFileName)),
+                 Okular::Document::OpenSuccess);
+        QCOMPARE(appearance.pages(), 1u);
+        appearance.requestTextPage(0);
+        QTRY_VERIFY(appearance.page(0)->hasTextPage());
+        const QString text = appearance.page(0)->text().simplified();
+        for (const QString &expected : visibleText)
+            QVERIFY2(text.contains(expected), qPrintable(QStringLiteral("Missing '%1' in the rendered PDF text: %2").arg(expected, text)));
+
+        // The blue fraction in each case follows the malformed input. Its
+        // visible pixels verify that recovery also preserves the math artwork.
+        QString error;
+        const QImage image = appearance.renderToImage(0, 144, false, &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        bool fractionVisible = false;
+        for (int y = 0; y < image.height() && !fractionVisible; ++y) {
+            for (int x = 0; x < image.width() && !fractionVisible; ++x) {
+                const QColor color = image.pixelColor(x, y);
+                fractionVisible = color.blue() > 180 && color.red() < 100 && color.green() < 100;
+            }
+        }
+        QVERIFY(fractionVisible);
+    }
+
     void renderedFilesAreImmutable()
     {
         if (qEnvironmentVariableIntValue("OKULAR_TEST_LATEX_ASYNC") != 1)
@@ -372,6 +686,13 @@ int main(int argc, char **argv)
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     QStandardPaths::setTestModeEnabled(true);
+    const auto arguments = app.arguments();
+    if (arguments.size() == 3 && arguments.at(1) == QLatin1String("--latex-render")) {
+        return runEditorFixture(arguments.at(2), false);
+    }
+    if ((arguments.size() == 3 || (arguments.size() == 5 && arguments.at(3) == QLatin1String("--parent-hwnd"))) && arguments.at(1) == QLatin1String("--latex-editor")) {
+        return runEditorFixture(arguments.at(2), true);
+    }
     LatexNoteSizeTest test;
     return QTest::qExec(&test, argc, argv);
 }

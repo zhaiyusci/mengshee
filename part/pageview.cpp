@@ -103,6 +103,7 @@
 #include "pageviewmouseannotation.h"
 #include "pageviewutils.h"
 #include "templatenoteutils.h"
+#include "latexnoteutils.h"
 #include "textcopy.h"
 #include "toggleactionmenu.h"
 #if HAVE_SPEECH
@@ -2234,6 +2235,9 @@ void PageView::fitPageWidth(int page)
 void PageView::openAnnotationWindow(Okular::Annotation *annotation, int pageNumber)
 {
     if (!annotation || TemplateNoteUtils::annotationIsTemplateNote(annotation)) {
+        return;
+    }
+    if (LatexNoteUtils::openMathJaxEditor(this, d->document, pageNumber, annotation)) {
         return;
     }
 

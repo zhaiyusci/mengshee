@@ -19,8 +19,10 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QMetaObject>
 #include <QPointer>
+#include <QProcess>
 #include <QAbstractTextDocumentLayout>
 #include <QPageSize>
 #include <QPainter>
@@ -40,14 +42,15 @@
 #include "core/utils.h"
 #include "gui/debug_ui.h"
 #include "gui/guiutils.h"
+#include "latex/mathjaxbackend.h"
 #include "latexrenderer.h"
 
 namespace
 {
-LatexNoteUtils::RenderResult renderAppearancePdfNoThrow(const QString &latexInput, const QColor &textColor, double layoutWidthPoints, double fontSizePoints) noexcept
+LatexNoteUtils::RenderResult renderAppearancePdfNoThrow(const QString &latexInput, const QColor &textColor, double layoutWidthPoints, double fontSizePoints, const QString &editorData) noexcept
 {
     try {
-        return LatexNoteUtils::renderAppearancePdf(latexInput, textColor, layoutWidthPoints, fontSizePoints);
+        return LatexNoteUtils::renderAppearancePdf(latexInput, textColor, layoutWidthPoints, fontSizePoints, editorData);
     } catch (const std::exception &exception) {
         LatexNoteUtils::RenderResult result;
         try {
@@ -445,28 +448,9 @@ bool applyRenderedLatexStampAnnotationAppearance(QWidget *parent,
     return true;
 }
 
-RenderResult renderAppearancePdf(const QString &latexInput, const QColor &textColor, double layoutWidthPoints, double fontSizePoints)
+static RenderResult storeAppearancePdf(const QString &temporaryPdfFile)
 {
     RenderResult result;
-    if (latexInput.trimmed().isEmpty()) {
-        // Empty editable notes are valid. Replace the previous AP without TeX.
-        return renderErrorAppearance(QString(), layoutWidthPoints, fontSizePoints);
-    }
-
-    GuiUtils::LatexRenderer renderer;
-    QString latexOutput;
-    QString temporaryPdfFile;
-    const GuiUtils::LatexRenderer::Error errorCode = renderer.renderLatexToPdf(latexInput, textColor, temporaryPdfFile, latexOutput, layoutWidthPoints, fontSizePoints);
-    if (errorCode != GuiUtils::LatexRenderer::NoError) {
-        qCWarning(OkularUiDebug) << "LaTeX note PDF render failed; backend:" << renderer.lastBackendName() << "layout width:" << layoutWidthPoints << "font size:" << fontSizePoints << "error:" << errorCode
-                                 << "message:" << latexErrorMessage(errorCode, latexOutput);
-        return renderErrorAppearance(GuiUtils::LatexRenderer::compactErrorMessage(latexOutput), layoutWidthPoints, fontSizePoints);
-    }
-
-    const QFileInfo temporaryPdfInfo(temporaryPdfFile);
-    qCDebug(OkularUiDebug) << "LaTeX note PDF render finished; backend:" << renderer.lastBackendName() << "layout width:" << layoutWidthPoints << "temporary PDF:" << temporaryPdfFile << "exists:" << temporaryPdfInfo.exists()
-                           << "bytes:" << temporaryPdfInfo.size();
-
     result.pdfSizePoints = GuiUtils::pdfPageSizeInPoints(temporaryPdfFile);
     if (!result.pdfSizePoints.isValid() || result.pdfSizePoints.isEmpty() || !std::isfinite(result.pdfSizePoints.width()) || !std::isfinite(result.pdfSizePoints.height())) {
         qCWarning(OkularUiDebug) << "LaTeX note rendered PDF has invalid size; temporary PDF:" << temporaryPdfFile << "size:" << result.pdfSizePoints;
@@ -499,12 +483,144 @@ RenderResult renderAppearancePdf(const QString &latexInput, const QColor &textCo
 
     result.ok = true;
     result.pdfFileName = appearancePdfFileName;
+    return result;
+}
+
+RenderResult renderAppearancePdf(const QString &latexInput, const QColor &textColor, double layoutWidthPoints, double fontSizePoints, const QString &editorData)
+{
+    if (latexInput.trimmed().isEmpty() && editorData.isEmpty()) {
+        // Empty editable notes are valid. Replace the previous AP without TeX.
+        return renderErrorAppearance(QString(), layoutWidthPoints, fontSizePoints);
+    }
+
+    GuiUtils::LatexRenderer renderer(editorData.isEmpty() ? GuiUtils::createDefaultLatexBackend() : std::make_unique<GuiUtils::MathJaxBackend>());
+    QString latexOutput;
+    QString temporaryPdfFile;
+    const GuiUtils::LatexRenderer::Error errorCode = renderer.renderLatexToPdf(latexInput, textColor, temporaryPdfFile, latexOutput, layoutWidthPoints, fontSizePoints, editorData);
+    if (errorCode != GuiUtils::LatexRenderer::NoError) {
+        qCWarning(OkularUiDebug) << "LaTeX note PDF render failed; backend:" << renderer.lastBackendName() << "layout width:" << layoutWidthPoints << "font size:" << fontSizePoints << "error:" << errorCode
+                                 << "message:" << latexErrorMessage(errorCode, latexOutput);
+        return renderErrorAppearance(GuiUtils::LatexRenderer::compactErrorMessage(latexOutput), layoutWidthPoints, fontSizePoints);
+    }
+
+    RenderResult result = storeAppearancePdf(temporaryPdfFile);
     result.warning = renderer.lastWarning();
     result.warningMessage = warningText(result.warning);
-    const QFileInfo appearancePdfInfo(appearancePdfFileName);
-    qCDebug(OkularUiDebug) << "LaTeX note appearance PDF ready; path:" << result.pdfFileName << "exists:" << appearancePdfInfo.exists() << "bytes:" << appearancePdfInfo.size() << "page size:" << result.pdfSizePoints
-                           << "warning:" << result.warningMessage;
     return result;
+}
+
+static QString applyMathJaxEdit(QWidget *parent, Okular::Document *document, int pageNumber, Okular::StampAnnotation *annotation, const GuiUtils::MathJaxSession::Result &output)
+{
+    const auto editSource = output.edited.value(QStringLiteral("source"));
+    const QString source = editSource.toString();
+    const QJsonObject settings = output.edited.value(QStringLiteral("settings")).toObject();
+    const double padding = settings.value(QStringLiteral("paddingPt")).toDouble(-1.0);
+    const double width = settings.value(QStringLiteral("layoutWidthPt")).toDouble() - 2 * padding;
+    const double fontSize = settings.value(QStringLiteral("fontSize")).toDouble();
+    const double borderWidth = settings.value(QStringLiteral("borderWidthPt")).toDouble(-1.0);
+    const QColor color(settings.value(QStringLiteral("color")).toString());
+    const QString fillName = settings.value(QStringLiteral("fillColor")).toString();
+    const QColor fill = fillName.isEmpty() ? QColor(Qt::transparent) : QColor(fillName);
+    const QColor border(settings.value(QStringLiteral("borderColor")).toString());
+    if (!editSource.isString() || source.size() > 250000 || source.contains(QChar(u'\0')) || padding < 0 || padding > 144 || width < 1 || width > 14400
+        || fontSize < 1 || fontSize > 200 || borderWidth < 0 || borderWidth > 24 || !color.isValid() || !fill.isValid() || !border.isValid()) {
+        return i18n("The LaTeX editor returned invalid note settings.");
+    }
+
+    const QJsonObject model {{QStringLiteral("document"), output.edited.value(QStringLiteral("document"))}, {QStringLiteral("settings"), settings}};
+    const QString editorData = QString::fromUtf8(QJsonDocument(model).toJson(QJsonDocument::Compact));
+    // Check the model before starting the annotation's undo transaction.
+    Okular::StampAnnotation candidate;
+    candidate.setOkularLatex(true);
+    candidate.setContents(source);
+    candidate.setLatexEditorData(editorData);
+    if (candidate.latexEditorData().isEmpty()) {
+        return i18n("The LaTeX editor returned an invalid or oversized editable document.");
+    }
+    const RenderResult appearance = storeAppearancePdf(output.pdfPath);
+    if (!appearance.ok) {
+        return appearance.errorMessage;
+    }
+
+    const bool boxed = annotation->latexNoteType() != Okular::Annotation::LatexNotePlain || borderWidth > 0 || fill.alpha() > 0;
+    document->prepareToModifyAnnotationProperties(annotation);
+    annotation->setContents(source);
+    annotation->setLatexEditorData(editorData);
+    annotation->setLatexFontSize(fontSize);
+    annotation->setLatexPadding(padding);
+    annotation->style().setWidth(borderWidth);
+    applyRenderedLatexStampAnnotationAppearance(parent, document, pageNumber, annotation, color, fill, border, width, boxed, false, appearance, false);
+    return {};
+}
+
+bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumber, Okular::Annotation *annotation)
+{
+    auto *stamp = annotationAsLatexStampAnnotation(annotation);
+    if (!stamp || !document || !document->isAllowed(Okular::AllowNotes) || !document->canModifyPageAnnotation(stamp)) {
+        return false;
+    }
+    const QString editorData = stamp->latexEditorData();
+    if (editorData.isEmpty() && !GuiUtils::mathJaxSelected()) {
+        return false;
+    }
+    const Okular::Page *page = document->page(pageNumber);
+    const QString name = stamp->uniqueName();
+    if (!page || name.isEmpty()) {
+        return false;
+    }
+
+    const QString processName = QStringLiteral("mathjax-editor-%1-%2").arg(pageNumber).arg(name);
+    if (document->findChild<QProcess *>(processName)) {
+        return true;
+    }
+    QJsonObject model = QJsonDocument::fromJson(editorData.toUtf8()).object();
+    QJsonObject settings = model.value(QStringLiteral("settings")).toObject();
+    const QColor fillColor = fillColorForLatexAnnotation(stamp);
+    const QColor borderColor = borderColorForLatexAnnotation(stamp);
+    const bool boxed = stamp->latexNoteType() != Okular::Annotation::LatexNotePlain;
+    settings.insert(QStringLiteral("paddingPt"), paddingForLatexAnnotation(stamp));
+    settings.insert(QStringLiteral("fillColor"), boxed && fillColor.alpha() > 0 ? fillColor.name() : QString());
+    settings.insert(QStringLiteral("borderColor"), borderColor.name());
+    settings.insert(QStringLiteral("borderWidthPt"), boxed ? stamp->style().width() : 0.0);
+    model.insert(QStringLiteral("settings"), settings);
+
+    const auto session = std::make_shared<GuiUtils::MathJaxSession>(GuiUtils::LatexRenderRequest {
+        stamp->contents(), colorForLatexAnnotation(stamp), layoutWidthForLatexAnnotation(stamp, page), fontSizeForLatexAnnotation(stamp), QString::fromUtf8(QJsonDocument(model).toJson(QJsonDocument::Compact))});
+    if (!session->error().isEmpty()) {
+        KMessageBox::error(parent, session->error());
+        return true;
+    }
+
+    auto *request = new RenderRequest(document, pageNumber, name);
+    auto *process = new QProcess(request);
+    process->setObjectName(processName);
+    const QPointer<QWidget> parentGuard(parent);
+    QObject::connect(process, &QProcess::errorOccurred, request, [request, process, parentGuard](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart && request->finish()) {
+            KMessageBox::error(parentGuard, i18n("Could not start the LaTeX editor: %1", process->errorString()));
+        }
+    });
+    QObject::connect(process, &QProcess::finished, request, [request, session, parentGuard, document, pageNumber, name](int, QProcess::ExitStatus) {
+        const bool current = request->finish();
+        const auto output = session->result();
+        if (output.cancelled) {
+            return;
+        }
+        if (!current) {
+            KMessageBox::error(parentGuard, i18n("The annotation changed while its LaTeX editor was open. Open it again before saving."));
+            return;
+        }
+        const Okular::Page *currentPage = document->page(pageNumber);
+        auto *stamp = currentPage ? annotationAsLatexStampAnnotation(currentPage->annotation(name)) : nullptr;
+        if (stamp) {
+            const QString error = output.error.isEmpty() ? applyMathJaxEdit(parentGuard, document, pageNumber, stamp, output) : output.error;
+            if (!error.isEmpty()) {
+                KMessageBox::error(parentGuard, error);
+            }
+        }
+    });
+    session->start(*process, true, parent ? parent->window()->winId() : 0);
+    return true;
 }
 
 bool updateLatexStampAnnotationAppearance(QWidget *parent,
@@ -530,7 +646,7 @@ bool updateLatexStampAnnotationAppearance(QWidget *parent,
         const double storedWidth = stampAnnotation->latexLayoutWidth();
         layoutWidthPoints = std::isfinite(storedWidth) && storedWidth > 0.0 ? storedWidth : 0.0;
     }
-    const RenderResult rendered = renderAppearancePdf(stampAnnotation->contents(), textColor, layoutWidthPoints, fontSizeForLatexAnnotation(stampAnnotation));
+    const RenderResult rendered = renderAppearancePdf(stampAnnotation->contents(), textColor, layoutWidthPoints, fontSizeForLatexAnnotation(stampAnnotation), stampAnnotation->latexEditorData());
     return applyRenderedLatexStampAnnotationAppearance(parent, document, pageNumber, stampAnnotation, textColor, fillColor, borderColor, layoutWidthPoints, boxed, prepareModification, rendered, true);
 }
 
@@ -551,7 +667,9 @@ void updateLatexStampAnnotationAppearanceAsync(QWidget *parent,
     }
 
     const Okular::Page *annotationPage = document->page(pageNumber);
-    const double fontSizePoints = fontSizeForLatexAnnotation(annotationPage ? annotationPage->annotation(annotationUniqueName) : nullptr);
+    const Okular::Annotation *annotation = annotationPage ? annotationPage->annotation(annotationUniqueName) : nullptr;
+    const double fontSizePoints = fontSizeForLatexAnnotation(annotation);
+    const QString editorData = annotation ? annotation->latexEditorData() : QString();
     QPointer<QWidget> parentGuard(parent);
     QPointer<Okular::Document> documentGuard(document);
     QPointer<QCoreApplication> applicationGuard(QCoreApplication::instance());
@@ -559,9 +677,9 @@ void updateLatexStampAnnotationAppearanceAsync(QWidget *parent,
         return;
     }
     QPointer<RenderRequest> request = new RenderRequest(document, pageNumber, annotationUniqueName);
-    const bool started = startDetachedRenderWorker(parent, [request, applicationGuard, parentGuard, documentGuard, pageNumber, annotationUniqueName, latexInput, textColor, fillColor, borderColor, layoutWidthPoints, boxed, fontSizePoints, mergeProperties]() mutable noexcept {
+    const bool started = startDetachedRenderWorker(parent, [request, applicationGuard, parentGuard, documentGuard, pageNumber, annotationUniqueName, latexInput, textColor, fillColor, borderColor, layoutWidthPoints, boxed, fontSizePoints, editorData, mergeProperties]() mutable noexcept {
         try {
-            RenderResult rendered = renderAppearancePdfNoThrow(latexInput, textColor, layoutWidthPoints, fontSizePoints);
+            RenderResult rendered = renderAppearancePdfNoThrow(latexInput, textColor, layoutWidthPoints, fontSizePoints, editorData);
             if (!applicationGuard) {
                 return;
             }

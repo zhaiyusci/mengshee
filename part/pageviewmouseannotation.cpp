@@ -47,6 +47,7 @@
 #include "core/page.h"
 #include "gui/debug_ui.h"
 #include "gui/guiutils.h"
+#include "latex/mathjaxbackend.h"
 #include "latexnoteutils.h"
 #include "core/latexnotegeometry.h"
 #include "pageview.h"
@@ -55,6 +56,7 @@
 static const int handleSize = RectangleInteraction::handleSize;
 static const int handleSizeHalf = handleSize / 2;
 static const int latexWarningMarkerSize = 14;
+static constexpr double latexWidthTolerancePoints = 0.02;
 
 // Only the layout-width axis is user resizable; height belongs to TeX.
 static std::array<RectangleInteraction::Handle, 2> latexWidthHandles(const AnnotationDescription &ad)
@@ -433,11 +435,13 @@ struct LatexResizeUpdate {
     int pageNumber = -1;
     QString annotationUniqueName;
     QString contents;
+    QString editorData;
     QColor textColor;
     Okular::NormalizedRect resizedRect;
     MouseAnnotation::ResizeHandle handle = MouseAnnotation::RH_None;
     MouseAnnotation::ResizeHandle rotatedHandle = MouseAnnotation::RH_None;
     bool adjustsLayoutWidth = false;
+    bool compensateForPdfWidth = false;
     bool needsRender = false;
     double visibleWidthPoints = 0.0;
     double layoutWidthPoints = 0.0;
@@ -462,6 +466,8 @@ prepareLatexResizeUpdate(Okular::Document *document, int pageNumber, Okular::Ann
     update->pageNumber = pageNumber;
     update->annotationUniqueName = annotation->uniqueName();
     update->contents = annotation->contents();
+    update->editorData = annotation->latexEditorData();
+    update->compensateForPdfWidth = update->editorData.isEmpty() && !GuiUtils::mathJaxSelected();
     update->textColor = LatexNoteUtils::colorForLatexAnnotation(annotation);
     update->resizedRect = resizedRect;
     update->handle = handle;
@@ -482,11 +488,11 @@ prepareLatexResizeUpdate(Okular::Document *document, int pageNumber, Okular::Ann
     }
 
     if (update->adjustsLayoutWidth) {
-        // Invert the same frame calculation used after rendering. The PDF can
-        // contain its own preview border in addition to the annotation padding.
-        // Measure that extra width; it depends on the renderer/profile, not on
-        // a fixed number of points or the display DPI.
-        const double pdfExtraWidth = update->pdfSize.isValid() ? qMax(0.0, update->pdfSize.width() - update->layoutWidthPoints) : 0.0;
+        // MathJax prints at the requested width. StemTeX profiles can add
+        // their own preview border beyond the annotation padding.
+        const double pdfExtraWidth = update->compensateForPdfWidth && update->pdfSize.isValid()
+            ? qMax(0.0, update->pdfSize.width() - update->layoutWidthPoints)
+            : 0.0;
         update->layoutWidthPoints = qMax(1.0, update->visibleWidthPoints - 2.0 * update->paddingPoints - pdfExtraWidth);
         update->needsRender = true;
     } else if (!update->pdfSize.isValid() || update->pdfSize.isEmpty() || update->pdfFileName.isEmpty()) {
@@ -653,22 +659,20 @@ bool MouseAnnotation::updateLatexNoteAfterResizeAsync(const AnnotationDescriptio
             try {
                 LatexNoteUtils::RenderResult rendered;
                 try {
-                    rendered = LatexNoteUtils::renderAppearancePdf(update.contents, update.textColor, update.layoutWidthPoints, update.fontSizePoints);
-                    // Recheck against the newly rendered PDF too: its extra
-                    // width may have changed with wrapping or the TeX profile.
-                    // Bound the correction for content that cannot fit (for
-                    // example an unbreakable formula); never clip its PDF.
-                    for (int attempt = 0; update.adjustsLayoutWidth && attempt < 2 && rendered.ok && rendered.errorMessage.isEmpty(); ++attempt) {
+                    rendered = LatexNoteUtils::renderAppearancePdf(update.contents, update.textColor, update.layoutWidthPoints, update.fontSizePoints, update.editorData);
+                    // StemTeX's preview border or overfull content can change
+                    // the PDF width independently of the paragraph width.
+                    for (int attempt = 0; update.compensateForPdfWidth && update.adjustsLayoutWidth && attempt < 2 && rendered.ok && rendered.errorMessage.isEmpty(); ++attempt) {
                         const double width = Okular::LatexNoteGeometry::visualSizeForContent(rendered.pdfSizePoints, update.layoutWidthPoints, update.paddingPoints).width();
                         const double error = width - update.visibleWidthPoints;
-                        if (qAbs(error) < 0.02) {
-                            break; // PDF page boxes are rounded to hundredths of a point.
+                        if (qAbs(error) < latexWidthTolerancePoints) {
+                            break;
                         }
                         const double correctedWidth = qMax(1.0, update.layoutWidthPoints - error);
                         if (qAbs(correctedWidth - update.layoutWidthPoints) < 0.02) {
                             break;
                         }
-                        auto corrected = LatexNoteUtils::renderAppearancePdf(update.contents, update.textColor, correctedWidth, update.fontSizePoints);
+                        auto corrected = LatexNoteUtils::renderAppearancePdf(update.contents, update.textColor, correctedWidth, update.fontSizePoints, update.editorData);
                         if (!corrected.ok || !corrected.errorMessage.isEmpty()) {
                             break;
                         }

@@ -79,6 +79,8 @@ public:
     bool m_hasAppearanceRotation = false;
     double m_latexPadding = LatexNoteGeometry::defaultPaddingPoints();
     double m_latexFontSize = 0.0;
+    QString m_latexEditorData;
+    QString m_latexEditorSource;
     QColor m_latexTextColor;
     QColor m_latexFillColor;
     QColor m_latexBorderColor;

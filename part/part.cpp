@@ -26,6 +26,7 @@
 
 #include "config-okular.h"
 #include "latexrenderer.h"
+#include "latex/mathjaxbackend.h"
 #include "mengsheeprintdialog.h"
 #include "imageexportdialog.h"
 #include "flattenedpdfexportdialog.h"
@@ -3470,32 +3471,6 @@ void activateAiChatWindow(qint64 processId)
 }
 #endif
 
-// The chat window ships next to the application once packaged; during
-// development it lives in the checkout. Search upward for both layouts.
-QString findAiChatExecutable()
-{
-    const QString fromEnvironment = qEnvironmentVariable("MENGSHEE_AI_CHAT");
-    if (!fromEnvironment.isEmpty() && QFileInfo::exists(fromEnvironment)) {
-        return fromEnvironment;
-    }
-    QDir directory(QCoreApplication::applicationDirPath());
-    for (int depth = 0; depth < 6; ++depth) {
-        const QStringList candidates = {
-            directory.filePath(QStringLiteral("mengshee-ai-chat.exe")),
-            directory.filePath(QStringLiteral("ai-chat/src-tauri/target/release/mengshee-ai-chat.exe")),
-            directory.filePath(QStringLiteral("ai-chat/src-tauri/target/debug/mengshee-ai-chat.exe")),
-        };
-        for (const QString &candidate : candidates) {
-            if (QFileInfo::exists(candidate)) {
-                return candidate;
-            }
-        }
-        if (!directory.cdUp()) {
-            break;
-        }
-    }
-    return {};
-}
 }
 
 void Part::stopAiChatWindow()
@@ -3530,7 +3505,7 @@ void Part::slotShowAiChatWindow()
 #endif
         return;
     }
-    const QString executable = findAiChatExecutable();
+    const QString executable = GuiUtils::findTauriHelperExecutable();
     if (executable.isEmpty()) {
         KMessageBox::information(widget(), i18n("The AI chat window was not found. Set MENGSHEE_AI_CHAT to its path, or build it in ai-chat."));
         return;

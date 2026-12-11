@@ -78,7 +78,7 @@ QString LatexRenderer::compactErrorMessage(const QString &latexOutput)
     return message;
 }
 
-LatexRenderer::Error LatexRenderer::renderLatexToPdf(const QString &latexFormula, const QColor &textColor, QString &pdfFileName, QString &latexOutput, double maxWidth, double fontSize)
+LatexRenderer::Error LatexRenderer::renderLatexToPdf(const QString &latexFormula, const QColor &textColor, QString &pdfFileName, QString &latexOutput, double maxWidth, double fontSize, const QString &editorData)
 {
     m_lastBackendName.clear();
     m_lastWarning = {};
@@ -88,7 +88,7 @@ LatexRenderer::Error LatexRenderer::renderLatexToPdf(const QString &latexFormula
     // Inspect a copy only for emptiness: authored whitespace and terminal
     // comments are part of TeX syntax and must survive rendering unchanged.
     using LatexRenderGuards::InputError;
-    const InputError inputError = LatexRenderGuards::validateInput(latexFormula, maxWidth, fontSize);
+    const InputError inputError = LatexRenderGuards::validateInput(latexFormula, maxWidth, fontSize, !editorData.isEmpty());
     switch (inputError) {
     case InputError::None:
         break;
@@ -118,7 +118,7 @@ LatexRenderer::Error LatexRenderer::renderLatexToPdf(const QString &latexFormula
     m_lastBackendName = m_backend->id();
     LatexBackendResult result;
     try {
-        result = m_backend->render({latexFormula, textColor, maxWidth, fontSize});
+        result = m_backend->render({latexFormula, textColor, maxWidth, fontSize, editorData});
     } catch (const std::exception &exception) {
         latexOutput = i18n("LaTeX rendering failed unexpectedly: %1", QString::fromLocal8Bit(exception.what()));
         return LatexFailed;

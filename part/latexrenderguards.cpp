@@ -13,7 +13,7 @@ namespace GuiUtils
 {
 namespace LatexRenderGuards
 {
-InputError validateInput(const QString &source, double width, double fontSize)
+InputError validateInput(const QString &source, double width, double fontSize, bool allowEmptySource)
 {
     if (source.size() > 250000) {
         return InputError::SourceTooLarge;
@@ -21,7 +21,7 @@ InputError validateInput(const QString &source, double width, double fontSize)
     if (source.contains(QChar(u'\0'))) {
         return InputError::EmbeddedNull;
     }
-    if (source.trimmed().isEmpty()) {
+    if (!allowEmptySource && source.trimmed().isEmpty()) {
         return InputError::EmptySource;
     }
     if (!std::isfinite(width) || width < 0 || width > 50000) {

@@ -632,6 +632,7 @@ if(BUILD_DESKTOP)
     part/latexrenderer.cpp
     part/latexrenderguards.cpp
     part/latexbackendfactory.cpp
+    part/latex/mathjaxbackend.cpp
     part/latex/stemtexbackend.cpp
     part/latex/stemtexsource.cpp
     part/templatenoteutils.cpp

@@ -217,6 +217,7 @@ struct ParsedLatexNoteData {
     double layoutWidthPoints = 0.0;
     double paddingPoints = Okular::LatexNoteGeometry::defaultPaddingPoints();
     double fontSizePoints = 0.0;
+    QString editorData;
     QColor textColor = Qt::black;
     QColor fillColor;
     QColor borderColor;
@@ -368,6 +369,7 @@ ParsedLatexNoteData parseLatexNoteData(const QString &json)
 
     data.valid = true;
     data.type = type;
+    data.editorData = root.value(QStringLiteral("editorData")).toString();
 
     const QJsonObject layout = root.value(QStringLiteral("layout")).toObject();
     const double layoutWidth = layout.value(QStringLiteral("widthPt")).toDouble(0.0);
@@ -439,6 +441,9 @@ QString latexNoteDataForStampAnnotation(const Okular::StampAnnotation *annotatio
     }
     root.insert(QStringLiteral("layout"), layout);
     root.insert(QStringLiteral("style"), style);
+    if (const QString editorData = annotation->latexEditorData(); !editorData.isEmpty()) {
+        root.insert(QStringLiteral("editorData"), editorData);
+    }
 
     if (annotation->isLatexCallout()) {
         QJsonObject callout;
@@ -1960,6 +1965,7 @@ Okular::Annotation *createAnnotationFromPopplerAnnotation(Poppler::Annotation *p
     if (okularAnnotation) {
         // the Contents field might have lines separated by \r
         QString contents = popplerAnnotation->contents();
+        contents.replace(QLatin1String("\r\n"), QLatin1String("\n"));
         contents.replace(QLatin1Char('\r'), QLatin1Char('\n'));
 
         okularAnnotation->setAuthor(popplerAnnotation->author());
@@ -2036,6 +2042,7 @@ Okular::Annotation *createAnnotationFromPopplerAnnotation(Poppler::Annotation *p
                 oStampAnn->setLatexBorderColor(latexNoteData.borderColor);
                 oStampAnn->setLatexPadding(latexNoteData.paddingPoints);
                 oStampAnn->setLatexFontSize(latexNoteData.fontSizePoints);
+                oStampAnn->setLatexEditorData(latexNoteData.editorData);
                 oStampAnn->style().setWidth(latexNoteData.type == QLatin1String("plain") ? 0.0 : latexNoteData.borderWidthPoints);
             }
         }

@@ -79,7 +79,8 @@ Okular::NormalizedRect frameForLatexContent(const Okular::Annotation *annotation
                                           const Okular::NormalizedRect &anchorRect,
                                           const QSizeF &contentPdfSizePoints,
                                           double layoutWidthPoints);
-OKULARPART_EXPORT RenderResult renderAppearancePdf(const QString &latexInput, const QColor &textColor, double layoutWidthPoints, double fontSizePoints = 0.0);
+OKULARPART_EXPORT RenderResult renderAppearancePdf(const QString &latexInput, const QColor &textColor, double layoutWidthPoints, double fontSizePoints = 0.0, const QString &editorData = {});
+bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumber, Okular::Annotation *annotation);
 OKULARPART_EXPORT bool updateLatexStampAnnotationAppearance(QWidget *parent,
                                                              Okular::Document *document,
                                                              int pageNumber,

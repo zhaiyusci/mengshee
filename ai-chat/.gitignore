@@ -1,5 +1,7 @@
 node_modules/
 src/vendor/
+src/latex-editor/
+.latex-editor-*/
 src-tauri/target/
 src-tauri/gen/
 webview-data/

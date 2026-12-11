@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+.mengshee-close, .mengshee-source {
+    max-width: calc(100% - 40px);
+    box-sizing: border-box;
+    padding: 20px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: Canvas;
+    color: CanvasText;
+}
+.mengshee-source { width: min(760px, calc(100% - 40px)); }
+.mengshee-source textarea { min-height: 240px; max-height: 60vh; }
+.mengshee-source p { min-height: 1.4em; color: #b22128; }
+.mengshee-close h2, .mengshee-source h2 { margin: 0 0 14px; font-size: 18px; }
+.mengshee-close form, .mengshee-source form { display: flex; justify-content: flex-end; gap: 8px; }
+.mengshee-close button, .mengshee-source button { padding: 5px 10px; }

@@ -38,8 +38,8 @@ work of reading them.
 ### Richer annotations for scientific and engineering reading
 
 LaTeX Notes let you add typeset formulas, derivations, and technical explanations
-directly to a PDF. They use [StemTeX](https://github.com/zhaiyusci/stemtex) for
-rendering and are stored as standard PDF **Stamp annotations**, with both the
+directly to a PDF. They use [StemTeX](https://github.com/zhaiyusci/stemtex) by
+default and are stored as standard PDF **Stamp annotations**, with both the
 editable LaTeX source and a self-contained appearance preserved in the document.
 Other PDF readers can display them without installing Mengshee PDF.
 
@@ -164,6 +164,22 @@ User guide: [English](https://www.zhaiyusci.net/mengshee/guide/en/) · [简体�
 The application shell lives in `shell/`; viewer and annotation UI in `part/`;
 the shared document model in `core/`; and PDF backend integration in
 `generators/poppler/`. Pinned dependencies live under `external/`.
+
+### Experimental LaTeX visual editor on Windows
+
+Run `mengshee.exe --latex-engine mathjax` and create or open a LaTeX note. A
+separate Tauri window provides Tormulaext's mixed text and formula editor,
+including its formatting tools, structured equation editor, and LaTeX source
+view. Saving stores both the editable document and a PDF appearance in the
+annotation. Existing visual notes keep their editor when reopened. Other notes
+use the startup engine, with StemTeX as the default.
+
+To build the Tauri helper, first build the web assets in a sibling `Tormulaext`
+checkout with `npm ci` and `npm run build:web`. Then run `npm ci` and
+`npm run build` in `ai-chat`. Set `TORMULAEXT_WEB_ROOT` if the compiled editor
+assets are somewhere other than `../Tormulaext/artifacts/web`. The helper embeds
+the editor, MathJax and the fonts. Windows needs WebView2 to run the editor and
+render PDF appearances offline. Node.js is a build dependency.
 
 ## About the Project
 

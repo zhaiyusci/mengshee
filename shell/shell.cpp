@@ -295,12 +295,15 @@ Shell::Shell(const QString &serializedOptions)
 
         m_unique = ShellUtils::unique(serializedOptions);
 #if HAVE_DBUS
+        // Keep ordinary launches from forwarding documents to a MathJax instance.
+        const bool acceptsExternalDocuments = qgetenv("MENGSHEE_LATEX_ENGINE") != QByteArrayLiteral("mathjax");
+        m_unique = m_unique && acceptsExternalDocuments;
         if (m_unique) {
             m_unique = QDBusConnection::sessionBus().registerService(QStringLiteral("org.jairy.mengshee"));
             if (!m_unique) {
                 KMessageBox::information(this, i18n("There is already a unique %1 instance running. This instance won't be the unique one.", QStringLiteral("Mengshee")));
             }
-        } else {
+        } else if (acceptsExternalDocuments) {
             // TODO When porting to KF7 Remove
             // PID is not unique in containers and "-" in the name violates D-Bus naming conventions.
             // Was left for compatibility with 3rd-party scripts.
@@ -320,7 +323,9 @@ Shell::Shell(const QString &serializedOptions)
             }
         }
 
-        QDBusConnection::sessionBus().registerObject(QStringLiteral("/okularshell"), this, QDBusConnection::ExportScriptableSlots);
+        if (acceptsExternalDocuments) {
+            QDBusConnection::sessionBus().registerObject(QStringLiteral("/okularshell"), this, QDBusConnection::ExportScriptableSlots);
+        }
 #endif // HAVE_DBUS
 
         // Make sure that the welcome scren is visible on startup.

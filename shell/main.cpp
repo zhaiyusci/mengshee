@@ -276,6 +276,8 @@ static int runMengsheeApplication(int argc, char **argv)
     parser.addOption(QCommandLineOption({QStringLiteral("noraise")}, i18n("Not raise window")));
     parser.addOption(QCommandLineOption({QStringLiteral("find")}, i18n("Find a string on the text"), QStringLiteral("string")));
     parser.addOption(QCommandLineOption({QStringLiteral("editor-cmd")}, i18n("Sets the external editor command"), QStringLiteral("string")));
+    const QCommandLineOption latexEngineOption(QStringLiteral("latex-engine"), i18n("Start a separate process with the selected LaTeX engine (stemtex or mathjax)"), QStringLiteral("engine"));
+    parser.addOption(latexEngineOption);
     QCommandLineOption newProcessOption({QStringLiteral("new-process")}, i18n("Open documents in a separate process"));
     newProcessOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(newProcessOption);
@@ -292,6 +294,18 @@ static int runMengsheeApplication(int argc, char **argv)
     parser.process(app);
     aboutData.processCommandLine(&parser);
 
+    const bool selectLatexEngine = parser.isSet(latexEngineOption);
+    if (selectLatexEngine) {
+        const QString engine = parser.value(latexEngineOption);
+        if (engine != QLatin1String("stemtex") && engine != QLatin1String("mathjax")) {
+            QTextStream stream(stderr);
+            stream << i18n("Unknown LaTeX engine \"%1\". Use \"stemtex\" or \"mathjax\".", engine) << '\n';
+            return EXIT_FAILURE;
+        }
+        qputenv("MENGSHEE_LATEX_ENGINE", engine.toLatin1());
+    }
+    const bool forceNewProcess = selectLatexEngine || parser.isSet(newProcessOption);
+
 #ifdef Q_OS_WIN
     if (parser.isSet(QStringLiteral("stemtex-service"))) return MengsheeMultifile::runRendererHost();
     if (parser.isSet(QStringLiteral("multifile-coordinator"))) return MengsheeMultifile::runCoordinator();
@@ -305,7 +319,7 @@ static int runMengsheeApplication(int argc, char **argv)
     if (documentProcess) {
         qputenv("MENGSHEE_DOCUMENT_PROCESS", "1");
         MengsheeMultifile::keepDocumentLease();
-    } else if (!parser.isSet(newProcessOption) && !parser.positionalArguments().contains(QStringLiteral("-"))) {
+    } else if (!forceNewProcess && !parser.positionalArguments().contains(QStringLiteral("-"))) {
         QStringList urls;
         for (const auto &path : parser.positionalArguments())
             urls << ShellUtils::urlFromArg(path, ShellUtils::qfileExistFunc(), ShellUtils::page(ShellUtils::serializeOptions(parser))).toString(QUrl::FullyEncoded);
@@ -327,7 +341,7 @@ static int runMengsheeApplication(int argc, char **argv)
         for (int i = 0; i < parser.positionalArguments().count(); ++i) {
             paths << parser.positionalArguments().at(i);
         }
-        Okular::Status status = Okular::main(paths, documentProcess ? parser.value(documentOptions) : ShellUtils::serializeOptions(parser), documentProcess || parser.isSet(newProcessOption));
+        Okular::Status status = Okular::main(paths, documentProcess ? parser.value(documentOptions) : ShellUtils::serializeOptions(parser), documentProcess || forceNewProcess);
         switch (status) {
         case Okular::Error:
             return -1;

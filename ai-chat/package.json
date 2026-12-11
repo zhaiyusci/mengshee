@@ -6,8 +6,9 @@
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "vendor:mathjax": "node scripts/vendor-mathjax.cjs",
-    "dev": "npm run vendor:mathjax && tauri dev",
-    "build": "npm run vendor:mathjax && tauri build"
+    "vendor:latex-editor": "node scripts/vendor-latex-editor.cjs",
+    "dev": "npm run vendor:mathjax && npm run vendor:latex-editor -- --optional && tauri dev",
+    "build": "npm run vendor:mathjax && npm run vendor:latex-editor -- --optional && tauri build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4"

@@ -9,6 +9,7 @@
 
 // qt/kde includes
 #include <QColor>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QIcon>
 #include <QImageReader>
@@ -37,6 +38,36 @@ using namespace Okular;
 namespace
 {
 constexpr int TemplateNoteDataVersion = 20260630;
+
+QString validatedLatexEditorData(const QString &data, QString source)
+{
+    constexpr qsizetype maxEditorDataBytes = 4 * 1024 * 1024;
+    if (data.isEmpty() || data.size() > maxEditorDataBytes) {
+        return {};
+    }
+    const QByteArray input = data.toUtf8();
+    if (input.size() > maxEditorDataBytes) {
+        return {};
+    }
+    QJsonObject root = QJsonDocument::fromJson(input).object();
+    const auto document = root.value(QStringLiteral("document"));
+    const auto settings = root.value(QStringLiteral("settings"));
+    if (!document.isString() || !QJsonDocument::fromJson(document.toString().toUtf8()).isObject() || (!settings.isUndefined() && !settings.isObject())) {
+        return {};
+    }
+
+    // PDF readers may normalize line endings independently of user edits.
+    source.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+    source.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    const QString sourceHash = QString::fromLatin1(QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha256).toHex());
+    const auto expectedHash = root.value(QStringLiteral("sourceSha256"));
+    if (!expectedHash.isUndefined() && expectedHash.toString() != sourceHash) {
+        return {};
+    }
+    root.insert(QStringLiteral("sourceSha256"), sourceHash);
+    const QByteArray compact = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    return compact.size() <= maxEditorDataBytes ? QString::fromUtf8(compact) : QString();
+}
 
 struct ParsedTemplateNoteData {
     bool valid = false;
@@ -1129,6 +1160,19 @@ double Annotation::latexFontSize() const
     return d->m_latexFontSize;
 }
 
+void Annotation::setLatexEditorData(const QString &data)
+{
+    Q_D(Annotation);
+    d->m_latexEditorData = subType() == AStamp && d->m_okularLatex ? validatedLatexEditorData(data, d->m_contents) : QString();
+    d->m_latexEditorSource = d->m_latexEditorData.isEmpty() ? QString() : d->m_contents;
+}
+
+QString Annotation::latexEditorData() const
+{
+    Q_D(const Annotation);
+    return subType() == AStamp && d->m_okularLatex && d->m_contents == d->m_latexEditorSource ? d->m_latexEditorData : QString();
+}
+
 void Annotation::setTemplateNoteData(const QString &data)
 {
     Q_D(Annotation);
@@ -1246,6 +1290,9 @@ void Annotation::store(QDomNode &annNode, QDomDocument &document) const
     }
     if (storeLatexMetadata && d->m_latexFontSize > 0.0) {
         e.setAttribute(QStringLiteral("latexFontSize"), QString::number(d->m_latexFontSize, 'f', 3));
+    }
+    if (const QString editorData = latexEditorData(); !editorData.isEmpty()) {
+        e.setAttribute(QStringLiteral("latexEditorData"), editorData);
     }
     if (storeLatexMetadata && d->m_latexTextColor.isValid()) {
         e.setAttribute(QStringLiteral("latexTextColor"), d->m_latexTextColor.name(QColor::HexArgb));
@@ -1546,6 +1593,12 @@ void AnnotationPrivate::setAnnotationProperties(const QDomNode &node)
         const double fontSize = e.attribute(QStringLiteral("latexFontSize")).toDouble(&ok);
         if (ok && fontSize > 0.0) {
             m_latexFontSize = fontSize;
+        }
+    }
+    if (m_okularLatex && e.hasAttribute(QStringLiteral("latexEditorData"))) {
+        m_latexEditorData = validatedLatexEditorData(e.attribute(QStringLiteral("latexEditorData")), m_contents);
+        if (!m_latexEditorData.isEmpty()) {
+            m_latexEditorSource = m_contents;
         }
     }
     if (e.hasAttribute(QStringLiteral("templateNoteData"))) {

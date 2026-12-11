@@ -31,7 +31,7 @@ public:
     LatexRenderer(const LatexRenderer &) = delete;
     LatexRenderer &operator=(const LatexRenderer &) = delete;
 
-    Error renderLatexToPdf(const QString &latexFormula, const QColor &textColor, QString &pdfFileName, QString &latexOutput, double maxWidth = 0.0, double fontSize = 0.0);
+    Error renderLatexToPdf(const QString &latexFormula, const QColor &textColor, QString &pdfFileName, QString &latexOutput, double maxWidth = 0.0, double fontSize = 0.0, const QString &editorData = {});
     QString lastBackendName() const;
     LatexRenderWarning lastWarning() const;
     static QString compactErrorMessage(const QString &latexOutput);
