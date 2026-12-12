@@ -293,9 +293,9 @@ function appendMessage(role, html) {
 }
 
 async function typeset(node) {
-    if (window.MathJax?.typesetPromise) {
-        await window.MathJax.typesetPromise([node]);
-    }
+    const mathJax = window.MathJax;
+    await mathJax?.startup?.promise;
+    await mathJax?.typesetPromise?.([node]);
 }
 
 async function ask() {

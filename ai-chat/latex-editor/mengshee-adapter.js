@@ -4,7 +4,17 @@ import {importLatexDocument, restoreLiteralLatex} from "./latex-document.mjs";
 
 const invoke = window.__TAURI__.core.invoke;
 const get = id => document.getElementById(id);
-const sdkOptions = {baseUrl: "./sdk/", locale: "zh-CN", features: {equationNumbering: false}};
+const sdkOptions = {
+    baseUrl: "./sdk/",
+    locale: "zh-CN",
+    features: {
+        equationNumbering: false,
+        mathFonts: "default",
+        excalidraw: false,
+        mermaid: false,
+        citations: false
+    }
+};
 const message = error => String(error?.message || error);
 const inRange = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
 const hexColor = value => /^#[0-9a-f]{6}$/i.test(value);

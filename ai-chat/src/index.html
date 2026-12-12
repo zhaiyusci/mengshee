@@ -7,11 +7,18 @@
     <script>
         window.MathJax = {
             tex: { inlineMath: [["$", "$"], ["\\(", "\\)"]], displayMath: [["$$", "$$"], ["\\[", "\\]"]] },
-            svg: { fontCache: "global" },
+            output: { linebreaks: { inline: false } },
+            svg: {
+                fontCache: "global",
+                dynamicPrefix: "[mathjax-newcm]/svg/dynamic"
+            },
+            loader: {
+                paths: { "mathjax-newcm": new URL("latex-editor/sdk/vendor/mathjax-newcm", document.baseURI).href }
+            },
             startup: { typeset: false }
         };
     </script>
-    <script src="vendor/tex-svg.js" defer></script>
+    <script src="latex-editor/sdk/vendor/mathjax/tex-svg.js" defer></script>
 </head>
 <body>
 <header>
