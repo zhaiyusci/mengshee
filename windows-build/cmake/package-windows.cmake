@@ -112,7 +112,11 @@ message(STATUS "Mengshee Windows package stage")
 message(STATUS "  Source root : ${SOURCE_ROOT}")
 message(STATUS "  Install     : ${INSTALL_PREFIX}")
 message(STATUS "  Stage       : ${STAGE_ROOT}")
-message(STATUS "  StemTeX opt : ${STEMTEX_COMPONENT_STAGE_ROOT}")
+if(SKIP_STEMTEX)
+    message(STATUS "  StemTeX     : omitted")
+else()
+    message(STATUS "  StemTeX opt : ${STEMTEX_COMPONENT_STAGE_ROOT}")
+endif()
 message(STATUS "  Output      : ${OUTPUT_DIR}")
 message(STATUS "  Version     : ${VERSION}")
 
@@ -164,7 +168,11 @@ else()
     endif()
 endif()
 
-if(IS_DIRECTORY "${INSTALL_PREFIX}/StemTeX")
+if(SKIP_STEMTEX)
+    mengshee_remove_inside("${STAGE_ROOT}/StemTeX" "${STAGE_ROOT}")
+    mengshee_remove_inside("${STEMTEX_COMPONENT_STAGE_ROOT}" "${WORKSPACE_ROOT}")
+    file(REMOVE "${STAGE_ROOT}/bin/stemtex-profile-creator.exe")
+elseif(IS_DIRECTORY "${INSTALL_PREFIX}/StemTeX")
     mengshee_validate_file("${INSTALL_PREFIX}" "bin/stemtex-profile-creator.exe")
     mengshee_validate_file("${INSTALL_PREFIX}" "StemTeX/runtime/VERSION")
     mengshee_validate_file("${INSTALL_PREFIX}" "StemTeX/runtime/bin/sdk/stemtex-renderer.dll")
@@ -204,21 +212,20 @@ else()
     message(WARNING "StemTeX runtime was not found under ${INSTALL_PREFIX}/StemTeX.")
 endif()
 
-if(IS_DIRECTORY "${INSTALL_PREFIX}/StemTeX/runtime/texmf-dist")
+if(NOT SKIP_STEMTEX)
     mengshee_remove_inside("${STEMTEX_COMPONENT_STAGE_ROOT}" "${WORKSPACE_ROOT}")
+    if(NOT IS_DIRECTORY "${INSTALL_PREFIX}/StemTeX/runtime/texmf-dist")
+        message(FATAL_ERROR "StemTeX TeX tree was not found under ${INSTALL_PREFIX}/StemTeX/runtime/texmf-dist; the optional installer component cannot be built.")
+    endif()
     mengshee_sync_tree("${INSTALL_PREFIX}/StemTeX/runtime/texmf-dist" "${STEMTEX_COMPONENT_STAGE_ROOT}/StemTeX/runtime/texmf-dist" "${STEMTEX_COMPONENT_STAGE_ROOT}")
-else()
-    mengshee_remove_inside("${STEMTEX_COMPONENT_STAGE_ROOT}" "${WORKSPACE_ROOT}")
-    message(FATAL_ERROR "StemTeX TeX tree was not found under ${INSTALL_PREFIX}/StemTeX/runtime/texmf-dist; the optional installer component cannot be built.")
+    foreach(_required IN ITEMS
+        "StemTeX/runtime/texmf-dist/web2c/texmf.cnf"
+        "StemTeX/runtime/texmf-dist/tex/latex/unicode-math/unicode-math.sty"
+        "StemTeX/runtime/texmf-dist/fonts/opentype/public/lm-math/latinmodern-math.otf"
+    )
+        mengshee_validate_file("${STEMTEX_COMPONENT_STAGE_ROOT}" "${_required}")
+    endforeach()
 endif()
-
-foreach(_required IN ITEMS
-    "StemTeX/runtime/texmf-dist/web2c/texmf.cnf"
-    "StemTeX/runtime/texmf-dist/tex/latex/unicode-math/unicode-math.sty"
-    "StemTeX/runtime/texmf-dist/fonts/opentype/public/lm-math/latinmodern-math.otf"
-)
-    mengshee_validate_file("${STEMTEX_COMPONENT_STAGE_ROOT}" "${_required}")
-endforeach()
 
 foreach(_required IN ITEMS
     "bin/mengshee.exe"
@@ -283,9 +290,10 @@ endif()
 # (no writable %TEMP%) and the KIO worker launch. Restore the label here, before
 # anything is packaged, and refuse to hand out a tree that would misbehave.
 mengshee_prepare_run_tree("${STAGE_ROOT}")
-# The optional StemTeX component is a TeX runtime, not an application, so the file
-# that decides whether it can be used normally is its TeX configuration.
-mengshee_prepare_run_tree("${STEMTEX_COMPONENT_STAGE_ROOT}" "StemTeX/runtime/texmf-dist/web2c/texmf.cnf")
+if(NOT SKIP_STEMTEX)
+    # The TeX configuration is the runtime integrity probe for this component.
+    mengshee_prepare_run_tree("${STEMTEX_COMPONENT_STAGE_ROOT}" "StemTeX/runtime/texmf-dist/web2c/texmf.cnf")
+endif()
 
 if(DEFINED SKIP_INSTALLER AND SKIP_INSTALLER)
     message(STATUS "Skipping installer build.")
@@ -305,9 +313,15 @@ message(STATUS "Building installer with Inno Setup")
 message(STATUS "  ISCC        : ${_iscc}")
 message(STATUS "  Script      : ${_iss}")
 
+if(SKIP_STEMTEX)
+    set(_skip_stemtex 1)
+else()
+    set(_skip_stemtex 0)
+endif()
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env
         "MENGSHEE_STAGE=${STAGE_ROOT}"
+        "MENGSHEE_SKIP_STEMTEX=${_skip_stemtex}"
         "MENGSHEE_STEMTEX_SUPPORT_STAGE=${STEMTEX_COMPONENT_STAGE_ROOT}"
         "MENGSHEE_OUTPUT=${OUTPUT_DIR}"
         "MENGSHEE_VERSION=${VERSION}"

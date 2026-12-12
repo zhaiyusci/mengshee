@@ -16,9 +16,16 @@
 #if SourceDir == ""
 #define SourceDir "..\..\..\dist\mengshee-pdf\app"
 #endif
+#define SkipStemTeX (GetEnv("MENGSHEE_SKIP_STEMTEX") == "1")
+#if SkipStemTeX
+#if DirExists(AddBackslash(SourceDir) + "StemTeX") || FileExists(AddBackslash(SourceDir) + "bin\stemtex-profile-creator.exe")
+#error Restage with SKIP_STEMTEX=ON before building this installer.
+#endif
+#else
 #define StemTeXSupportDir GetEnv("MENGSHEE_STEMTEX_SUPPORT_STAGE")
 #if StemTeXSupportDir == ""
 #define StemTeXSupportDir "..\..\..\dist\mengshee-pdf\optional\stemtex-support"
+#endif
 #endif
 #define OutputDir GetEnv("MENGSHEE_OUTPUT")
 #if OutputDir == ""
@@ -53,6 +60,7 @@ ChangesAssociations=yes
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+#if !SkipStemTeX
 [Types]
 Name: "full"; Description: "Recommended (with bundled StemTeX TeX tree)"
 Name: "compact"; Description: "Compact (use an external TeX tree)"
@@ -61,14 +69,19 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 [Components]
 Name: "core"; Description: "Mengshee application"; Types: full compact custom; Flags: fixed
 Name: "stemtexsupport"; Description: "Bundled StemTeX TeX tree"; Types: full
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "associatepdf"; Description: "Associate .pdf files with Mengshee"; GroupDescription: "File associations:"
 
 [Files]
+#if SkipStemTeX
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StemTeXSupportDir}\*"; DestDir: "{app}"; Components: stemtexsupport; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [InstallDelete]
 ; Cleanup is stage-driven: remove a previous PDF subsystem only when the new
@@ -97,7 +110,12 @@ Type: files; Name: "{app}\bin\plugins\okular_generators\okularGenerator_mengshee
 #if !FileExists(AddBackslash(SourceDir) + "bin\plugins\mengshee_pdf\MengsheePdfEngineMuPdf.dll") && !FileExists(AddBackslash(SourceDir) + "bin\plugins\mengshee_pdf\MengsheePdfEnginePoppler.dll")
 Type: filesandordirs; Name: "{app}\bin\plugins\mengshee_pdf"
 #endif
+#if SkipStemTeX
+Type: filesandordirs; Name: "{app}\StemTeX"; Check: HasBundledStemTeX
+Type: files; Name: "{app}\bin\stemtex-profile-creator.exe"; Check: HasInstalledMengshee
+#else
 Type: filesandordirs; Name: "{app}\StemTeX\runtime\texmf-dist"
+#endif
 
 [Icons]
 Name: "{group}\Mengshee"; Filename: "{app}\bin\mengshee.exe"; IconFilename: "{app}\bin\mengshee.ico"
@@ -116,6 +134,21 @@ Filename: "{app}\bin\mengshee.exe"; Description: "Launch Mengshee"; Flags: nowai
 [Code]
 var
   DownloadPage: TDownloadWizardPage;
+
+#if SkipStemTeX
+function HasInstalledMengshee: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\bin\mengshee.exe'));
+end;
+
+function HasBundledStemTeX: Boolean;
+begin
+  Result := HasInstalledMengshee and
+    FileExists(ExpandConstant('{app}\bin\stemtex-profile-creator.exe')) and
+    FileExists(ExpandConstant('{app}\StemTeX\runtime\VERSION')) and
+    not FileExists(ExpandConstant('{app}\StemTeX\gui\stemtex-profile-creator.exe'));
+end;
+#endif
 
 function NeedsMsvcRuntime: Boolean;
 var

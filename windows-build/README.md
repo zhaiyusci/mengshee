@@ -301,6 +301,10 @@ in the same installer as the optional `Bundled StemTeX TeX tree` component.
 The recommended installation type selects it by default; users can choose the
 compact type or clear the component when they want to use an external TeX tree.
 
+For a Vulgar-default installer, pass `-DSKIP_STEMTEX=ON` to omit the bundled
+StemTeX runtime and TeX tree. Upgrades remove the previous bundled copy from
+the Mengshee installation directory.
+
 To validate staging without building an installer:
 
 ```powershell

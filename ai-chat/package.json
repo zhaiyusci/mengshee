@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
-    "vulgar-sdk": "https://github.com/zhaiyusci/vulgar-sdk/releases/download/v0.2.1/vulgar-sdk-0.2.1.tgz"
+    "vulgar-sdk": "https://github.com/zhaiyusci/vulgar-sdk/releases/download/v0.3.0/vulgar-sdk-0.3.0.tgz"
   },
   "dependencies": {
     "mathjax": "^3.2.2"
