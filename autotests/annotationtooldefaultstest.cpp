@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -24,6 +25,57 @@ class PartTest : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    void latexSettingsFollowEngine_data()
+    {
+        QTest::addColumn<QByteArray>("engine");
+        QTest::addColumn<bool>("hasStemTeXSettings");
+        QTest::newRow("vulgar") << QByteArrayLiteral("mathjax") << false;
+        QTest::newRow("stemtex") << QByteArrayLiteral("stemtex") << true;
+    }
+
+    void latexSettingsFollowEngine()
+    {
+        QFETCH(QByteArray, engine);
+        QFETCH(bool, hasStemTeXSettings);
+
+        QStandardPaths::setTestModeEnabled(true);
+        Settings::instance(QStringLiteral("mengshee-annotation-defaults-test"));
+        QTemporaryDir emptyRuntime;
+        QVERIFY(emptyRuntime.isValid());
+        const QByteArray originalEngine = qgetenv("MENGSHEE_LATEX_ENGINE");
+        const QByteArray originalRuntime = qgetenv("MENGSHEE_STEMTEX_RUNTIME_ROOT");
+        const auto restoreEnvironment = qScopeGuard([&] {
+            if (originalEngine.isNull()) {
+                qunsetenv("MENGSHEE_LATEX_ENGINE");
+            } else {
+                qputenv("MENGSHEE_LATEX_ENGINE", originalEngine);
+            }
+            if (originalRuntime.isNull()) {
+                qunsetenv("MENGSHEE_STEMTEX_RUNTIME_ROOT");
+            } else {
+                qputenv("MENGSHEE_STEMTEX_RUNTIME_ROOT", originalRuntime);
+            }
+        });
+        qputenv("MENGSHEE_STEMTEX_RUNTIME_ROOT", QFile::encodeName(emptyRuntime.path()));
+        // Avoid starting StemTeX when constructing the part. Select the engine
+        // for the settings action with an empty runtime for the legacy case.
+        qputenv("MENGSHEE_LATEX_ENGINE", "mathjax");
+        Part part(nullptr, {});
+        qputenv("MENGSHEE_LATEX_ENGINE", engine);
+
+        auto *action = part.actionCollection()->action(QStringLiteral("options_configure_annotations"));
+        QVERIFY(action);
+        action->trigger();
+        auto *dialog = part.widget()->findChild<QDialog *>(QStringLiteral("preferences"));
+        QVERIFY(dialog);
+        const auto close = qScopeGuard([&] { dialog->reject(); });
+        QVERIFY(dialog->findChild<QWidget *>(QStringLiteral("kcfg_IdentityAuthor")));
+        QVERIFY(dialog->findChild<QWidget *>(QStringLiteral("kcfg_AnnotationPopupTextFontSize")));
+        QVERIFY(dialog->findChild<QWidget *>(QStringLiteral("kcfg_QuickAnnotationTools")));
+        QCOMPARE(dialog->findChild<QWidget *>(QStringLiteral("kcfg_LatexStemtexProfileName")) != nullptr, hasStemTeXSettings);
+        QCOMPARE(dialog->findChild<QWidget *>(QStringLiteral("kcfg_LatexStemtexTexmfRoot")) != nullptr, hasStemTeXSettings);
+    }
+
     void defaultsAndContextMenu()
     {
         QStandardPaths::setTestModeEnabled(true);

@@ -11,6 +11,7 @@
 
 class QLabel;
 class QComboBox;
+class QFormLayout;
 class QLineEdit;
 class QPushButton;
 class QTimer;
@@ -23,6 +24,7 @@ public:
     explicit DlgAnnotations(QWidget *parent = nullptr);
 
 private:
+    void addStemTeXSettings(QFormLayout *layout);
     void refreshStemTeXStatus();
     void reloadStemTeXProfiles();
     void syncStemTeXProfileCombo(const QString &profileName);

@@ -6,6 +6,7 @@
 
 #include "dlgannotations.h"
 
+#include "latex/mathjaxbackend.h"
 #include "latex/stemtexbackend.h"
 #include "settings.h"
 #include "widgetannottools.h"
@@ -102,6 +103,24 @@ DlgAnnotations::DlgAnnotations(QWidget *parent)
     // Silly 1Em spacer:
     layout->addRow(new QLabel(this));
 
+    if (!GuiUtils::mathJaxSelected()) {
+        addStemTeXSettings(layout);
+        layout->addRow(new QLabel(this));
+    }
+
+    // BEGIN Quick annotation tools section: WidgetAnnotTools manages tools.
+    QLabel *toolsLabel = new QLabel(this);
+    toolsLabel->setText(i18nc("@label Config dialog, annotations page, heading line for Quick Annotations tool manager", "<h3>Quick Annotation Tools</h3>"));
+    layout->addRow(toolsLabel);
+
+    WidgetAnnotTools *kcfg_QuickAnnotationTools = new WidgetAnnotTools(this);
+    kcfg_QuickAnnotationTools->setObjectName(QStringLiteral("kcfg_QuickAnnotationTools"));
+    layout->addRow(kcfg_QuickAnnotationTools);
+    // END Quick annotation tools section
+}
+
+void DlgAnnotations::addStemTeXSettings(QFormLayout *layout)
+{
     QLabel *latexLabel = new QLabel(this);
     latexLabel->setText(i18nc("@label Config dialog, annotations page, heading line for LaTeX note settings", "<h3>LaTeX Notes</h3>"));
     layout->addRow(latexLabel);
@@ -169,19 +188,6 @@ DlgAnnotations::DlgAnnotations(QWidget *parent)
     connect(m_stemTeXStatusTimer, &QTimer::timeout, this, &DlgAnnotations::refreshStemTeXStatus);
     m_stemTeXStatusTimer->start();
     refreshStemTeXStatus();
-
-    // Silly 1Em spacer:
-    layout->addRow(new QLabel(this));
-
-    // BEGIN Quick annotation tools section: WidgetAnnotTools manages tools.
-    QLabel *toolsLabel = new QLabel(this);
-    toolsLabel->setText(i18nc("@label Config dialog, annotations page, heading line for Quick Annotations tool manager", "<h3>Quick Annotation Tools</h3>"));
-    layout->addRow(toolsLabel);
-
-    WidgetAnnotTools *kcfg_QuickAnnotationTools = new WidgetAnnotTools(this);
-    kcfg_QuickAnnotationTools->setObjectName(QStringLiteral("kcfg_QuickAnnotationTools"));
-    layout->addRow(kcfg_QuickAnnotationTools);
-    // END Quick annotation tools section
 }
 
 void DlgAnnotations::reloadStemTeXProfiles()
