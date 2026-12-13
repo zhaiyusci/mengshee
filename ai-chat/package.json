@@ -11,6 +11,6 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
-    "vulgar-sdk": "https://github.com/zhaiyusci/vulgar-sdk/releases/download/v0.4.0/vulgar-sdk-0.4.0.tgz"
+    "vulgar-sdk": "https://github.com/zhaiyusci/vulgar-sdk/releases/download/v0.5.0/vulgar-sdk-0.5.0.tgz"
   }
 }
