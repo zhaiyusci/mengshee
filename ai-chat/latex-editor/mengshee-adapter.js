@@ -102,16 +102,11 @@ function innerWidth(settings) {
 }
 
 async function printLayout(renderer, document, settings, widthPt) {
-    const block = renderer.block;
-    renderer.block = null;
     try {
         // The PDF appearance contains only the note's content. Qt draws its frame.
-        return await block.render({...settings, document, layoutWidthPt: widthPt, paddingPt: 0, fillColor: "", borderWidthPt: 0});
+        return await renderer.block.render({...settings, document, layoutWidthPt: widthPt, paddingPt: 0, fillColor: "", borderWidthPt: 0});
     } catch {
         // The SDK block renderer rejects malformed formulas. Use the literal policy below.
-    } finally {
-        // MathJax definitions persist within a block iframe. Give each note its own.
-        block.dispose();
     }
 
     const literal = renderer.literal ??= await createPrintRenderer(sdkOptions);
@@ -133,7 +128,6 @@ async function printLayout(renderer, document, settings, widthPt) {
 
 async function print(renderer, source, document, settings, sessionId) {
     const widthPt = innerWidth(settings);
-    renderer.block ??= await createBlockRenderer(sdkOptions);
     const {html, heightPt} = await printLayout(renderer, document, settings, widthPt);
     if (!inRange(heightPt, 1, 14400)) throw new Error("无法测量 LaTeX 批注的排版高度。");
     await invoke("latex_print", {
@@ -390,10 +384,8 @@ async function serve(role, renderer) {
             } catch (error) {
                 await invoke("latex_fail", {...sessionArgs(request.sessionId), error: message(error)});
             }
-            renderer.block ??= await createBlockRenderer(sdkOptions);
             if (editor) {
-                // Each SDK frame owns its TeX definitions and transient UI.
-                // Replace it while the window is hidden, before the next note.
+                // Clear transient editor UI while the window is hidden.
                 editor.dispose();
                 editor = await mountBlockEditor(get("editorMount"), sdkOptions);
             }
@@ -407,6 +399,7 @@ let initial;
 window.mengsheeLatexClose = () => invoke("latex_cancel", sessionArgs(initial?.sessionId));
 try {
     initial = await invoke("latex_request");
+    // The SDK isolates TeX definitions per document, so keep the preloaded renderer.
     const renderer = {block: await createBlockRenderer(sdkOptions), literal: null};
     try {
         if (initial.mode === "warm") {
@@ -421,7 +414,7 @@ try {
             }
         }
     } finally {
-        renderer.block?.dispose();
+        renderer.block.dispose();
         renderer.literal?.dispose();
     }
 } catch (error) {
