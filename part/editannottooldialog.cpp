@@ -266,7 +266,7 @@ QDomDocument EditAnnotToolDialog::toolXml() const
             annotationElement.setAttribute(QStringLiteral("innerColor"), ga->geometricalInnerColor().name());
         }
     } else if (toolType == ToolStamp) {
-        Okular::StampAnnotation *sa = static_cast<Okular::StampAnnotation *>(m_stubann);
+        auto *sa = static_cast<StampToolAnnotation *>(m_stubann);
         const QString stampImagePath = sa->stampImagePath();
         const QString stampIconName = stampImagePath.isEmpty() ? sa->stampIconName() : QStringLiteral("Image");
         toolElement.setAttribute(QStringLiteral("type"), QStringLiteral("stamp"));
@@ -277,6 +277,12 @@ QDomDocument EditAnnotToolDialog::toolXml() const
         annotationElement.setAttribute(QStringLiteral("type"), QStringLiteral("Stamp"));
         annotationElement.setAttribute(QStringLiteral("icon"), stampIconName);
         if (sa->isOkularLatex()) {
+            annotationElement.setAttribute(QStringLiteral("okularLatex"), QStringLiteral("1"));
+            annotationElement.setAttribute(QStringLiteral("latexBoxed"), sa->latexNoteType() != Okular::Annotation::LatexNotePlain ? 1 : 0);
+            annotationElement.setAttribute(QStringLiteral("latexCallout"), sa->latexNoteType() == Okular::Annotation::LatexNoteCallout || sa->latexNoteType() == Okular::Annotation::LatexNoteOrderedCallout ? 1 : 0);
+            annotationElement.setAttribute(QStringLiteral("orderedCallout"), sa->latexNoteType() == Okular::Annotation::LatexNoteOrderedCallout ? 1 : 0);
+            annotationElement.setAttribute(QStringLiteral("latexBodyFont"), sa->latexBodyFont);
+            annotationElement.setAttribute(QStringLiteral("latexLineSpacing"), QString::number(sa->latexLineSpacing));
             annotationElement.setAttribute(QStringLiteral("color"), sa->latexFillColor().name(QColor::HexArgb));
             annotationElement.setAttribute(QStringLiteral("borderColor"), sa->latexBorderColor().name(QColor::HexArgb));
             annotationElement.setAttribute(QStringLiteral("textColor"), sa->latexTextColor().name(QColor::HexArgb));
@@ -367,7 +373,7 @@ void EditAnnotToolDialog::createStubAnnotation()
         ga->style().setColor(Qt::cyan);
         m_stubann = ga;
     } else if (toolType == ToolStamp) {
-        Okular::StampAnnotation *sa = new Okular::StampAnnotation();
+        auto *sa = new StampToolAnnotation();
         sa->setStampIconName(QStringLiteral("okular"));
         m_stubann = sa;
     } else if (toolType == ToolTypewriter) {
@@ -513,7 +519,7 @@ void EditAnnotToolDialog::loadTool(const QDomElement &toolElement)
         ha->setHighlightType(Okular::HighlightAnnotation::Squiggly);
     } else if (annotType == QLatin1String("stamp")) {
         setToolType(ToolStamp);
-        Okular::StampAnnotation *sa = static_cast<Okular::StampAnnotation *>(m_stubann);
+        auto *sa = static_cast<StampToolAnnotation *>(m_stubann);
         sa->setStampIconName(annotationElement.attribute(QStringLiteral("icon")));
         sa->setStampImagePath(annotationElement.attribute(QStringLiteral("imagePath")));
         if (annotationElement.attribute(QStringLiteral("okularLatex")).toInt()) {
@@ -527,6 +533,11 @@ void EditAnnotToolDialog::loadTool(const QDomElement &toolElement)
             sa->setLatexBorderColor(QColor(annotationElement.attribute(QStringLiteral("borderColor"))));
             sa->setLatexPadding(annotationElement.attribute(QStringLiteral("latexPadding"), QStringLiteral("3")).toDouble());
             sa->setLatexFontSize(annotationElement.attribute(QStringLiteral("latexFontSize")).toDouble());
+            sa->latexBodyFont = annotationElement.attribute(QStringLiteral("latexBodyFont"));
+            const double spacing = annotationElement.attribute(QStringLiteral("latexLineSpacing")).toDouble();
+            if (spacing >= 0.5 && spacing <= 4.0) {
+                sa->latexLineSpacing = spacing;
+            }
         }
 
     } else if (annotType == QLatin1String("straight-line")) {

@@ -13,6 +13,7 @@
 #include <QPointer>
 #include "core/observer.h"
 
+class QDomElement;
 class QWidget;
 
 #include "core/area.h"
@@ -80,7 +81,7 @@ Okular::NormalizedRect frameForLatexContent(const Okular::Annotation *annotation
                                           const QSizeF &contentPdfSizePoints,
                                           double layoutWidthPoints);
 OKULARPART_EXPORT RenderResult renderAppearancePdf(const QString &latexInput, const QColor &textColor, double layoutWidthPoints, double fontSizePoints = 0.0, const QString &editorData = {});
-bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumber, Okular::Annotation *annotation);
+bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumber, Okular::Annotation *annotation, const QDomElement &creationTool);
 OKULARPART_EXPORT bool updateLatexStampAnnotationAppearance(QWidget *parent,
                                                              Okular::Document *document,
                                                              int pageNumber,

@@ -72,6 +72,8 @@ const QStringList specialStyleAttributes = {QStringLiteral("color"),
                                             QStringLiteral("fontSize"),
                                             QStringLiteral("align"),
                                             QStringLiteral("latexPadding"),
+                                            QStringLiteral("latexBodyFont"),
+                                            QStringLiteral("latexLineSpacing"),
                                             QStringLiteral("latexFontSize")};
 void restoreSpecialToolStyle(QDomElement tool, const QString &key)
 {
@@ -1866,7 +1868,7 @@ QRect PageViewAnnotator::performRouteMouseOrTabletEvent(const AnnotatorEngine::E
 #endif
 
             if (annotation->openDialogAfterCreation()) {
-                m_pageView->openAnnotationWindow(annotation, m_lockedItem->pageNumber());
+                m_pageView->openAnnotationWindow(annotation, m_lockedItem->pageNumber(), currentAnnotationElement());
             }
         }
 
@@ -2188,6 +2190,8 @@ int PageViewAnnotator::selectStampTool(const QString &stampSymbol, bool imageDef
     annotationElement.removeAttribute(QStringLiteral("latexAppearancePdfFileName"));
     annotationElement.removeAttribute(QStringLiteral("latexPadding"));
     annotationElement.removeAttribute(QStringLiteral("latexFontSize"));
+    annotationElement.removeAttribute(QStringLiteral("latexBodyFont"));
+    annotationElement.removeAttribute(QStringLiteral("latexLineSpacing"));
     annotationElement.removeAttribute(QStringLiteral("latexLayoutWidth"));
     annotationElement.removeAttribute(QStringLiteral("latexDefaultLayoutWidth"));
     annotationElement.removeAttribute(QStringLiteral("templateNoteData"));
@@ -2316,6 +2320,8 @@ int PageViewAnnotator::selectTemplateTextTool(const QString &templateData, const
     annotationElement.removeAttribute(QStringLiteral("latexAppearancePdfFileName"));
     annotationElement.removeAttribute(QStringLiteral("latexPadding"));
     annotationElement.removeAttribute(QStringLiteral("latexFontSize"));
+    annotationElement.removeAttribute(QStringLiteral("latexBodyFont"));
+    annotationElement.removeAttribute(QStringLiteral("latexLineSpacing"));
     annotationElement.removeAttribute(QStringLiteral("latexLayoutWidth"));
     annotationElement.removeAttribute(QStringLiteral("latexDefaultLayoutWidth"));
 

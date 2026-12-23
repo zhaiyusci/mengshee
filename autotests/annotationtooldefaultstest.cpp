@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QLineEdit>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QScopeGuard>
@@ -78,6 +79,14 @@ private Q_SLOTS:
 
     void defaultsAndContextMenu()
     {
+        const auto engine = qgetenv("MENGSHEE_LATEX_ENGINE");
+        const auto restoreEngine = qScopeGuard([&] {
+            if (engine.isNull())
+                qunsetenv("MENGSHEE_LATEX_ENGINE");
+            else
+                qputenv("MENGSHEE_LATEX_ENGINE", engine);
+        });
+        qputenv("MENGSHEE_LATEX_ENGINE", "mathjax");
         QStandardPaths::setTestModeEnabled(true);
         const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/mengshee/");
         QVERIFY(QDir().mkpath(data));
@@ -108,12 +117,17 @@ private Q_SLOTS:
                 const char *action;
                 double expected;
                 double changed;
+                QString expectedFont;
+                QString newFont;
             };
-            const Case cases[] = {{"annotation_add_latex_inline_note", 1, 3.5},
-                                  {"annotation_add_latex_callout", 1, 2.5},
-                                  {"annotation_add_latex_inline_note", 3.5, 4.5},
+            const QString serif = QStringLiteral("Georgia, SimSun, serif");
+            const QString sans = QStringLiteral("Arial, sans-serif");
+            const Case cases[] = {{"annotation_add_latex_inline_note", 1, 3.5, {}, serif},
+                                  {"annotation_add_latex_callout", 1, 2.5, {}, sans},
+                                  {"annotation_add_latex_inline_note", 3.5, 4.5, serif, serif},
                                   {"annotation_add_template_note", -1, -1},
-                                  {"annotation_add_latex_callout", 2.5, 2.5},
+                                  {"annotation_add_latex_callout", 2.5, 2.5, sans, {}},
+                                  {"annotation_add_latex_callout", 2.5, 2.5, {}, {}},
                                   {"annotation_add_image_note", -1, -1},
                                   {"annotation_rectangle", -1, -1},
                                   {"annotation_highlighter", -1, -1}};
@@ -139,6 +153,10 @@ private Q_SLOTS:
                         valueCorrect = width->value() == item.expected;
                         width->setValue(item.changed);
                     }
+                    auto *font = dialog->findChild<QLineEdit *>(QStringLiteral("latexBodyFont"));
+                    valueCorrect &= item.expected < 0 ? !font : font && font->text() == item.expectedFont;
+                    if (font)
+                        font->setText(item.newFont);
                     dialog->accept();
                 });
                 timer.start(10);
@@ -161,7 +179,8 @@ private Q_SLOTS:
                 if (!dialog)
                     return;
                 auto *width = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("annotationBorderWidth"));
-                restored = width && width->value() == 4.5;
+                auto *font = dialog->findChild<QLineEdit *>(QStringLiteral("latexBodyFont"));
+                restored = width && width->value() == 4.5 && font && font->text() == QStringLiteral("Georgia, SimSun, serif");
                 dialog->reject();
             });
             timer.start(10);

@@ -27,6 +27,7 @@
 #include "okularpart_export.h"
 #include "pageviewutils.h"
 #include <QAbstractScrollArea>
+#include <QDomElement>
 #include <QList>
 #include <QStringList>
 #include <QUrl>
@@ -36,7 +37,6 @@
 class QMenu;
 class QMimeData;
 class QColor;
-class QDomElement;
 class KActionCollection;
 class AnnotationPopup;
 class PageViewAnnotator;
@@ -255,7 +255,7 @@ public Q_SLOTS:
     void copyTextSelection(PageView::TextCopyMode mode = TextCopyMode::AsProvided) const;
     void selectAll();
 
-    void openAnnotationWindow(Okular::Annotation *annotation, int pageNumber);
+    void openAnnotationWindow(Okular::Annotation *annotation, int pageNumber, const QDomElement &creationTool = {});
     void reloadForms();
 
     void slotSelectPage();

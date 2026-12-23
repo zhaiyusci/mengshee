@@ -17,6 +17,7 @@ class QComboBox;
 class QDoubleSpinBox;
 class QFormLayout;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QWidget;
 class KColorButton;
@@ -152,6 +153,14 @@ private:
     QDoubleSpinBox *m_spinWidth {nullptr};
 };
 
+// Detached tool editor state. Saved notes keep their typography in the SDK document.
+class StampToolAnnotation final : public Okular::StampAnnotation
+{
+public:
+    QString latexBodyFont;
+    double latexLineSpacing = 1.2;
+};
+
 class StampAnnotationWidget : public AnnotationWidget
 {
     Q_OBJECT
@@ -172,6 +181,8 @@ private:
     KColorButton *m_latexTextColorBn {nullptr};
     KColorButton *m_latexFillColorBn {nullptr};
     KColorButton *m_latexBorderColorBn {nullptr};
+    QLineEdit *m_latexBodyFont {nullptr};
+    QDoubleSpinBox *m_latexLineSpacing {nullptr};
     QDoubleSpinBox *m_latexFontSize {nullptr};
     QDoubleSpinBox *m_latexPadding {nullptr};
     QDoubleSpinBox *m_latexBorderWidth {nullptr};

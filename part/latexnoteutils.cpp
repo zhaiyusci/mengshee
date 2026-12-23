@@ -553,7 +553,7 @@ static QString applyMathJaxEdit(QWidget *parent, Okular::Document *document, int
     return {};
 }
 
-bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumber, Okular::Annotation *annotation)
+bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumber, Okular::Annotation *annotation, const QDomElement &creationTool)
 {
     auto *stamp = annotationAsLatexStampAnnotation(annotation);
     if (!stamp || !document || !document->isAllowed(Okular::AllowNotes) || !document->canModifyPageAnnotation(stamp)) {
@@ -575,6 +575,11 @@ bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumb
     }
     QJsonObject model = QJsonDocument::fromJson(editorData.toUtf8()).object();
     QJsonObject settings = model.value(QStringLiteral("settings")).toObject();
+    // Legacy notes may also lack editor data. Only seed a newly created note.
+    if (!creationTool.isNull() && editorData.isEmpty()) {
+        settings.insert(QStringLiteral("bodyFont"), creationTool.attribute(QStringLiteral("latexBodyFont")));
+        settings.insert(QStringLiteral("lineSpacing"), creationTool.attribute(QStringLiteral("latexLineSpacing"), QStringLiteral("1.2")).toDouble());
+    }
     const QColor fillColor = fillColorForLatexAnnotation(stamp);
     const QColor borderColor = borderColorForLatexAnnotation(stamp);
     const bool boxed = stamp->latexNoteType() != Okular::Annotation::LatexNotePlain;

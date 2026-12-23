@@ -11,15 +11,19 @@
 #include "part/part.h"
 #include "settings.h"
 #include <KActionCollection>
+#include <KConfigGroup>
 #include <QAbstractScrollArea>
 #include <QAction>
 #include <QApplication>
+#include <QCompleter>
 #include <QDialog>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QMimeDatabase>
 #include <QPageSize>
 #include <QPainter>
@@ -54,8 +58,9 @@ int runEditorFixture(const QString &directory, bool interactive)
     if (!request.open(QIODevice::ReadOnly)) {
         return 1;
     }
-    const auto initialSource = QJsonDocument::fromJson(request.readAll()).object().value(QStringLiteral("source"));
-    if (!initialSource.isString() || !initialSource.toString().isEmpty()) {
+    const auto input = QJsonDocument::fromJson(request.readAll()).object();
+    const auto initialSource = input.value(QStringLiteral("source"));
+    if (!initialSource.isString() || (!initialSource.toString().isEmpty() && initialSource.toString() != editorFixtureSource)) {
         return 1;
     }
 
@@ -75,8 +80,12 @@ int runEditorFixture(const QString &directory, bool interactive)
         }
     }
 
+    // Echo the actual typography sent by the tool, as if the editor left it untouched.
+    const auto typography = input.value(QStringLiteral("settings")).toObject();
     const QJsonObject settings {{QStringLiteral("paddingPt"), 3}, {QStringLiteral("layoutWidthPt"), 126},
-                                {QStringLiteral("fontSize"), 13}, {QStringLiteral("borderWidthPt"), 0},
+                                {QStringLiteral("fontSize"), input.value(QStringLiteral("fontSizePoints"))}, {QStringLiteral("borderWidthPt"), 0},
+                                {QStringLiteral("bodyFont"), typography.value(QStringLiteral("bodyFont"))},
+                                {QStringLiteral("lineSpacing"), typography.value(QStringLiteral("lineSpacing"))},
                                 {QStringLiteral("color"), QStringLiteral("#000000")}, {QStringLiteral("borderColor"), QStringLiteral("#000000")},
                                 {QStringLiteral("fillColor"), QString()}};
     const QJsonObject reply {{QStringLiteral("source"), editorFixtureSource}, {QStringLiteral("document"), editorFixtureDocument},
@@ -129,8 +138,8 @@ class LatexNoteSizeTest : public QObject
 private Q_SLOTS:
     void initTestCase()
     {
-        Okular::Settings::instance(QStringLiteral("latexnotesizetest"));
         QVERIFY(m_directory.isValid());
+        Okular::Settings::instance(m_directory.filePath(QStringLiteral("latexnotesizetestrc")));
         qputenv("MENGSHEE_LATEX_TEMP_ROOT", m_directory.filePath(QStringLiteral("appearances")).toUtf8());
         m_pdf = m_directory.filePath(QStringLiteral("blank.pdf"));
         QPdfWriter writer(m_pdf);
@@ -344,6 +353,8 @@ private Q_SLOTS:
         qputenv("MENGSHEE_LATEX_ENGINE", QByteArrayLiteral("mathjax"));
         qputenv("MENGSHEE_AI_CHAT", QCoreApplication::applicationFilePath().toUtf8());
 
+        KConfigGroup tool(Okular::Settings::self()->config(), QStringLiteral("AnnotationToolDefaults/latex-inline"));
+
         Okular::Part part(nullptr, {});
         part.widget()->resize(800, 600);
         part.widget()->show();
@@ -366,13 +377,42 @@ private Q_SLOTS:
                 dialog->reject();
             }
         });
-        dismissDialog.start(20);
         action->trigger();
         QTest::qWait(100);
+        auto *fontAction = part.actionCollection()->action(QStringLiteral("annotation_settings_font"));
+        QVERIFY(fontAction && fontAction->isEnabled());
+        const QString fontList = QStringLiteral("Times New Roman, 宋体, serif");
+        bool styleEdited = false;
+        QTimer::singleShot(0, &part, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            auto *font = dialog->findChild<QLineEdit *>(QStringLiteral("latexBodyFont"));
+            auto *size = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("latexFontSize"));
+            auto *spacing = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("latexLineSpacing"));
+            if (!font || !font->completer() || !size || !spacing || !font->text().isEmpty() || size->value() != 10.0 || spacing->value() != 1.2) {
+                dialog->reject();
+                return;
+            }
+            auto *completer = font->completer();
+            completer->setCompletionPrefix(QStringLiteral("Times New Roman, sans-seri"));
+            styleEdited = completer->currentCompletion() == QStringLiteral("Times New Roman, sans-serif");
+            font->setText(QStringLiteral("\"Times New Roman\"， '宋体', , serif"));
+            size->setValue(16.5);
+            spacing->setValue(1.45);
+            dialog->accept();
+        });
+        fontAction->trigger();
+        QVERIFY(styleEdited);
+        Okular::Settings::self()->config()->reparseConfiguration();
+        QCOMPARE(tool.readEntry(QStringLiteral("latexBodyFont"), QString()), fontList);
+        QCOMPARE(tool.readEntry(QStringLiteral("latexFontSize"), -1.0), 16.5);
+        QCOMPARE(tool.readEntry(QStringLiteral("latexLineSpacing"), -1.0), 1.45);
+        dismissDialog.start(20);
         auto *viewport = pageView->viewport();
         QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, viewport->rect().center());
         QTRY_COMPARE(document->page(0)->annotations().size(), 1);
-        const auto *note = document->page(0)->annotations().first();
+        auto *note = document->page(0)->annotations().first();
         QTRY_VERIFY(unexpectedDialog || note->contents() == editorFixtureSource);
         QVERIFY2(!unexpectedDialog, "Writing the visual editor result opened an error dialog");
         QVERIFY(QFile::exists(note->latexAppearancePdfFileName()));
@@ -381,7 +421,20 @@ private Q_SLOTS:
         const auto editableState = QJsonDocument::fromJson(editorData.toUtf8()).object();
         QCOMPARE(editableState.value(QStringLiteral("document")).toString(), editorFixtureDocument);
         QCOMPARE(note->latexLayoutWidth(), 120.0);
-        QCOMPARE(note->latexFontSize(), 13.0);
+        const auto typography = editableState.value(QStringLiteral("settings")).toObject();
+        QCOMPARE(typography.value(QStringLiteral("bodyFont")).toString(), fontList);
+        QCOMPARE(typography.value(QStringLiteral("lineSpacing")).toDouble(), 1.45);
+        QCOMPARE(note->latexFontSize(), 16.5);
+
+        // Editing the note again must ignore later changes to the tool defaults.
+        tool.writeEntry(QStringLiteral("latexBodyFont"), QStringLiteral("Arial"));
+        tool.writeEntry(QStringLiteral("latexFontSize"), 24.0);
+        tool.writeEntry(QStringLiteral("latexLineSpacing"), 2.0);
+        const auto previousAppearance = note->latexAppearancePdfFileName();
+        QVERIFY(QMetaObject::invokeMethod(pageView, "openAnnotationWindow", Q_ARG(Okular::Annotation *, note), Q_ARG(int, 0)));
+        QTRY_VERIFY(unexpectedDialog || note->latexAppearancePdfFileName() != previousAppearance);
+        QVERIFY(!unexpectedDialog);
+        QCOMPARE(note->latexEditorData(), editorData);
 
         const QString saved = m_directory.filePath(QStringLiteral("visual-editor-commit.pdf"));
         QString error;
@@ -404,6 +457,20 @@ private Q_SLOTS:
             }
         }
         QVERIFY2(redPixels > 100, "The editor's PDF appearance did not survive writing and reopening the note");
+
+        // A pre-Vulgar note can have source only. It is not a new note.
+        auto *legacy = new Okular::StampAnnotation;
+        legacy->setOkularLatex(true);
+        legacy->setContents(editorFixtureSource);
+        legacy->setBoundingRectangle(Okular::NormalizedRect(0.1, 0.1, 0.4, 0.2));
+        document->addPageAnnotation(0, legacy);
+        QVERIFY(QMetaObject::invokeMethod(pageView, "openAnnotationWindow", Q_ARG(Okular::Annotation *, legacy), Q_ARG(int, 0)));
+        QTRY_VERIFY(unexpectedDialog || !legacy->latexEditorData().isEmpty());
+        QVERIFY(!unexpectedDialog);
+        const auto legacySettings = QJsonDocument::fromJson(legacy->latexEditorData().toUtf8()).object().value(QStringLiteral("settings")).toObject();
+        QVERIFY(!legacySettings.contains(QStringLiteral("bodyFont")));
+        QVERIFY(!legacySettings.contains(QStringLiteral("lineSpacing")));
+        QCOMPARE(legacy->latexFontSize(), 10.0);
     }
 
     void mathJaxAppearanceRoundTrip()

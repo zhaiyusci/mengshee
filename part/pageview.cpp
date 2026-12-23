@@ -2232,12 +2232,12 @@ void PageView::fitPageWidth(int page)
     setFocus();
 }
 
-void PageView::openAnnotationWindow(Okular::Annotation *annotation, int pageNumber)
+void PageView::openAnnotationWindow(Okular::Annotation *annotation, int pageNumber, const QDomElement &creationTool)
 {
     if (!annotation || TemplateNoteUtils::annotationIsTemplateNote(annotation)) {
         return;
     }
-    if (LatexNoteUtils::openMathJaxEditor(this, d->document, pageNumber, annotation)) {
+    if (LatexNoteUtils::openMathJaxEditor(this, d->document, pageNumber, annotation, creationTool)) {
         return;
     }
 
@@ -7866,7 +7866,9 @@ bool PageView::addAnnotationActionsForPoint(AnnotationPopup &annotPopup, PageVie
         return false;
     }
 
-    connect(&annotPopup, &AnnotationPopup::openAnnotationWindow, this, &PageView::openAnnotationWindow);
+    connect(&annotPopup, &AnnotationPopup::openAnnotationWindow, this, [this](Okular::Annotation *annotation, int pageNumber) {
+        openAnnotationWindow(annotation, pageNumber);
+    });
 
     if (!*menu) {
         *menu = new QMenu(this);

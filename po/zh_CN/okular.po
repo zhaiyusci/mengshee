@@ -1977,6 +1977,36 @@ msgstr "由 LaTeX 源码决定"
 
 #: part/annotationwidgets.cpp
 #, kde-format
+msgctxt "@info:placeholder LaTeX tool"
+msgid "System default"
+msgstr "系统默认"
+
+#: part/annotationwidgets.cpp
+#, kde-format
+msgctxt "@label:textbox LaTeX tool"
+msgid "Body font:"
+msgstr "正文字体："
+
+#: part/annotationwidgets.cpp
+#, kde-format
+msgctxt "@info LaTeX tool"
+msgid "List fonts in order of preference, e.g. Times New Roman, SimSun, serif."
+msgstr "按优先顺序填写字体，用逗号分隔。例如 Times New Roman, 宋体, serif。"
+
+#: part/annotationwidgets.cpp
+#, kde-format
+msgctxt "@item:spinbox LaTeX tool, line spacing multiplier"
+msgid " ×"
+msgstr " 倍"
+
+#: part/annotationwidgets.cpp
+#, kde-format
+msgctxt "@label:spinbox LaTeX tool"
+msgid "Line spacing:"
+msgstr "行距："
+
+#: part/annotationwidgets.cpp
+#, kde-format
 msgctxt "@item:intext unit points"
 msgid " pt"
 msgstr " 点"

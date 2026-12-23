@@ -16,10 +16,12 @@
 #include <KMessageBox>
 #include <KMessageWidget>
 #include <QCheckBox>
+#include <QCompleter>
 #include <QDebug>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QGuiApplication>
@@ -27,9 +29,11 @@
 #include <QIcon>
 #include <QLabel>
 #include <QLayout>
+#include <QLineEdit>
 #include <QList>
 #include <QMimeDatabase>
 #include <QPair>
+#include <QRegularExpressionValidator>
 #include <QSize>
 #include <QSpinBox>
 #include <QStringList>
@@ -42,6 +46,7 @@
 #include "core/page_p.h"
 #include "gui/guiutils.h"
 #include "gui/pagepainter.h"
+#include "latex/mathjaxbackend.h"
 
 #define FILEATTACH_ICONSIZE 48
 
@@ -516,6 +521,57 @@ const QList<QPair<QString, QString>> &StampAnnotationWidget::defaultStamps()
     return defaultStampsList;
 }
 
+namespace
+{
+// Vulgar expects unquoted, comma-separated families and quotes them when
+// generating CSS. Accept a pasted font-family value as well as plain names.
+QString normalizedBodyFonts(QString text)
+{
+    QStringList families;
+    for (QString name : text.replace(QChar(0xff0c), QLatin1Char(',')).split(QLatin1Char(','))) {
+        name = name.trimmed();
+        if (name.size() >= 2 && name.front() == name.back() && (name.front() == QLatin1Char('"') || name.front() == QLatin1Char('\''))) {
+            name = name.mid(1, name.size() - 2).trimmed();
+        }
+        name.remove(QLatin1Char('"'));
+        if (!name.isEmpty()) {
+            families.append(name);
+        }
+    }
+    const QString spaced = families.join(QStringLiteral(", "));
+    return spaced.size() <= 200 ? spaced : families.join(QLatin1Char(','));
+}
+
+class BodyFontCompleter final : public QCompleter
+{
+public:
+    explicit BodyFontCompleter(QLineEdit *edit)
+        : QCompleter(QFontDatabase::families() + QStringList{QStringLiteral("serif"), QStringLiteral("sans-serif"), QStringLiteral("monospace"), QStringLiteral("system-ui")}, edit)
+    {
+        setCaseSensitivity(Qt::CaseInsensitive);
+    }
+
+    QStringList splitPath(const QString &path) const override
+    {
+        return {path.mid(lastSeparator(path) + 1).trimmed()};
+    }
+
+    QString pathFromIndex(const QModelIndex &index) const override
+    {
+        const QString prefix = completionPrefix();
+        const auto separator = lastSeparator(prefix);
+        const QString previous = separator < 0 ? QString() : prefix.left(separator + 1) + QLatin1Char(' ');
+        return previous + QCompleter::pathFromIndex(index);
+    }
+
+private:
+    static qsizetype lastSeparator(const QString &path)
+    {
+        return qMax(path.lastIndexOf(QLatin1Char(',')), path.lastIndexOf(QChar(0xff0c)));
+    }
+};
+}
+
 StampAnnotationWidget::StampAnnotationWidget(Okular::Annotation *ann)
     : AnnotationWidget(ann)
 {
@@ -530,15 +586,44 @@ void StampAnnotationWidget::createStyleWidget(QFormLayout *formlayout)
     addVerticalSpacer(formlayout);
 
     if (m_stampAnn->isOkularLatex()) {
+        auto *tool = GuiUtils::mathJaxSelected() ? dynamic_cast<StampToolAnnotation *>(m_stampAnn) : nullptr;
+        if (tool) {
+            m_latexBodyFont = new QLineEdit(tool->latexBodyFont, widget);
+            m_latexBodyFont->setObjectName(QStringLiteral("latexBodyFont"));
+            m_latexBodyFont->setPlaceholderText(i18nc("@info:placeholder LaTeX tool", "System default"));
+            m_latexBodyFont->setClearButtonEnabled(true);
+            m_latexBodyFont->setMaxLength(200);
+            m_latexBodyFont->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral(R"([^\x00-\x1f\x7f-\x9f\\]*)")), m_latexBodyFont));
+            m_latexBodyFont->setCompleter(new BodyFontCompleter(m_latexBodyFont));
+            formlayout->addRow(i18nc("@label:textbox LaTeX tool", "Body font:"), m_latexBodyFont);
+            auto *hint = new QLabel(i18nc("@info LaTeX tool", "List fonts in order of preference, e.g. Times New Roman, SimSun, serif."), widget);
+            hint->setWordWrap(true);
+            formlayout->addRow(QString(), hint);
+            connect(m_latexBodyFont, &QLineEdit::textChanged, this, &AnnotationWidget::dataChanged);
+        }
         m_latexFontSize = new QDoubleSpinBox(widget);
-        m_latexFontSize->setRange(0.0, 200.0);
+        m_latexFontSize->setObjectName(QStringLiteral("latexFontSize"));
+        m_latexFontSize->setRange(tool ? 1.0 : 0.0, 200.0);
         m_latexFontSize->setDecimals(1);
         m_latexFontSize->setSingleStep(1.0);
         m_latexFontSize->setSuffix(i18nc("@item:intext unit points", " pt"));
-        m_latexFontSize->setSpecialValueText(i18nc("@item:intext LaTeX font size", "From LaTeX source"));
-        m_latexFontSize->setValue(m_stampAnn->latexFontSize());
+        if (!tool) {
+            m_latexFontSize->setSpecialValueText(i18nc("@item:intext LaTeX font size", "From LaTeX source"));
+        }
+        m_latexFontSize->setValue(tool && m_stampAnn->latexFontSize() <= 0 ? 10.0 : m_stampAnn->latexFontSize());
         formlayout->addRow(i18n("&Font size:"), m_latexFontSize);
         connect(m_latexFontSize, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AnnotationWidget::dataChanged);
+
+        if (tool) {
+            m_latexLineSpacing = new QDoubleSpinBox(widget);
+            m_latexLineSpacing->setObjectName(QStringLiteral("latexLineSpacing"));
+            m_latexLineSpacing->setRange(0.5, 4.0);
+            m_latexLineSpacing->setSingleStep(0.05);
+            m_latexLineSpacing->setValue(tool->latexLineSpacing);
+            m_latexLineSpacing->setSuffix(i18nc("@item:spinbox LaTeX tool, line spacing multiplier", " ×"));
+            formlayout->addRow(i18nc("@label:spinbox LaTeX tool", "Line spacing:"), m_latexLineSpacing);
+            connect(m_latexLineSpacing, &QDoubleSpinBox::valueChanged, this, &AnnotationWidget::dataChanged);
+        }
 
         m_latexPadding = new QDoubleSpinBox(widget);
         m_latexPadding->setRange(0.0, 100.0);
@@ -611,6 +696,11 @@ void StampAnnotationWidget::applyChanges()
     AnnotationWidget::applyChanges();
 
     if (m_stampAnn->isOkularLatex()) {
+        if (m_latexBodyFont) {
+            auto *tool = static_cast<StampToolAnnotation *>(m_stampAnn);
+            tool->latexBodyFont = normalizedBodyFonts(m_latexBodyFont->text());
+            tool->latexLineSpacing = m_latexLineSpacing->value();
+        }
         if (m_latexFontSize) {
             m_stampAnn->setLatexFontSize(m_latexFontSize->value());
         }

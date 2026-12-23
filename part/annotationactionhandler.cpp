@@ -61,6 +61,7 @@
 #include "core/annotations.h"
 #include "core/utils.h"
 #include "gui/guiutils.h"
+#include "latex/mathjaxbackend.h"
 #include "latexnoteutils.h"
 #include "pageview.h"
 #include "pageviewannotator.h"
@@ -995,6 +996,13 @@ void AnnotationActionHandlerPrivate::slotSetColor(AnnotationColor colorType, con
 
 void AnnotationActionHandlerPrivate::slotSelectAnnotationFont()
 {
+    // Vulgar uses the tool's font fallback list, not PDF Base 14 font names.
+    const auto annotation = annotator->activeTool().firstChildElement(QStringLiteral("engine")).firstChildElement(QStringLiteral("annotation"));
+    if (annotation.attribute(QStringLiteral("okularLatex")).toInt() && GuiUtils::mathJaxSelected()) {
+        annotator->slotAdvancedSettings();
+        return;
+    }
+
     QDialog dialog(qobject_cast<QWidget *>(annotator->parent()));
     dialog.setWindowTitle(i18nc("@title:window", "Select annotation font"));
 
