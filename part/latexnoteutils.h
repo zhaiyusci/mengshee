@@ -6,6 +6,8 @@
 #define OKULAR_LATEXNOTEUTILS_H
 
 #include <QColor>
+#include <QList>
+#include <QPair>
 #include <QPoint>
 #include <QSizeF>
 #include <QString>
@@ -73,6 +75,9 @@ double pageHeightInPoints(const Okular::Page *page);
 OKULARPART_EXPORT double annotationWidthInPoints(const Okular::Annotation *annotation, const Okular::Page *page);
 double paddingForLatexAnnotation(const Okular::Annotation *annotation);
 double fontSizeForLatexAnnotation(const Okular::Annotation *annotation);
+const QList<QPair<QString, QString>> &mathFonts();
+QString mathFontForLatexAnnotation(const Okular::StampAnnotation *annotation);
+bool setMathFontForLatexAnnotation(Okular::StampAnnotation *annotation, const QString &font);
 
 double layoutWidthForLatexAnnotation(const Okular::Annotation *annotation, const Okular::Page *page);
 Okular::NormalizedRect frameForLatexContent(const Okular::Annotation *annotation,

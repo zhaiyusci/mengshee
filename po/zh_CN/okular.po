@@ -482,6 +482,11 @@ msgctxt "Remove an annotation from the page"
 msgid "remove annotation"
 msgstr "移除批注"
 
+#: core/documentcommands.cpp
+msgctxt "Undo an annotation stacking change"
+msgid "reorder annotation"
+msgstr "调整批注层级"
+
 #: core/documentcommands.cpp:155
 #, kde-format
 msgctxt "Modify an annotation's internal properties (Color, line-width, etc.)"
@@ -1986,6 +1991,17 @@ msgstr "系统默认"
 msgctxt "@label:textbox LaTeX tool"
 msgid "Body font:"
 msgstr "正文字体："
+
+#: part/annotationwidgets.cpp
+#, kde-format
+msgctxt "@label:listbox LaTeX note"
+msgid "Math font:"
+msgstr "数学字体："
+
+#: part/annotationwidgets.cpp
+#, kde-format
+msgid "Could not save the math font. The note kept its original font."
+msgstr "无法保存数学字体，笔记已保留原来的字体。"
 
 #: part/annotationwidgets.cpp
 #, kde-format
@@ -9301,6 +9317,31 @@ msgstr "向左旋转批注"
 
 msgid "Rotate Annotation Right"
 msgstr "向右旋转批注"
+
+#: part/annotationpopup.cpp
+msgctxt "@title:menu Annotation stacking order"
+msgid "Arrange"
+msgstr "排列"
+
+#: part/annotationpopup.cpp
+msgctxt "@action:inmenu Annotation"
+msgid "Bring to Front"
+msgstr "置于顶层"
+
+#: part/annotationpopup.cpp
+msgctxt "@action:inmenu Annotation"
+msgid "Bring Forward"
+msgstr "上移一层"
+
+#: part/annotationpopup.cpp
+msgctxt "@action:inmenu Annotation"
+msgid "Send Backward"
+msgstr "下移一层"
+
+#: part/annotationpopup.cpp
+msgctxt "@action:inmenu Annotation"
+msgid "Send to Back"
+msgstr "置于底层"
 
 #: part/preferencesdialog.cpp
 

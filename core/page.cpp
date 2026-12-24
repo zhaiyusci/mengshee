@@ -150,6 +150,30 @@ void PagePrivate::addAnnotation(Annotation *annotation, bool isLastAnnotationChi
     }
 }
 
+void PagePrivate::moveAnnotation(int from, int to)
+{
+    m_page->m_annotations.move(from, to);
+
+    // Hit testing walks the rectangles in reverse. Reuse the existing rectangles
+    // (including their transforms), leaving links and source references in place.
+    // Only the last child of a revision chain has a rectangle.
+    QHash<const void *, ObjectRect *> rects;
+    QList<int> positions;
+    for (int i = 0; i < m_page->m_rects.size(); ++i) {
+        ObjectRect *rect = m_page->m_rects.at(i);
+        if (rect->objectType() == ObjectRect::OAnnotation) {
+            rects.insert(rect->object(), rect);
+            positions.append(i);
+        }
+    }
+    int i = 0;
+    for (const Annotation *annotation : std::as_const(m_page->m_annotations)) {
+        if (ObjectRect *rect = rects.value(annotation)) {
+            m_page->m_rects[positions.at(i++)] = rect;
+        }
+    }
+}
+
 QTransform PagePrivate::rotationMatrix() const
 {
     return Okular::buildRotationMatrix(m_rotation);
@@ -736,7 +760,7 @@ bool Page::removeAnnotation(Annotation *annotation)
 
     QList<Annotation *>::iterator aIt = m_annotations.begin();
     for (; aIt != m_annotations.end(); ++aIt) {
-        if ((*aIt) && (*aIt)->uniqueName() == annotation->uniqueName()) {
+        if (*aIt == annotation) {
             int rectfound = false;
             QList<ObjectRect *>::iterator it = m_rects.begin();
             for (; it != m_rects.end() && !rectfound; ++it) {

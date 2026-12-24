@@ -99,6 +99,15 @@ Annotation *findAnnotationByUniqueName(const QList<Page *> &pages, const QString
         return nullptr;
     }
 
+    // PDF names only need to be unique on a page. Prefer the known page
+    // after a save, then look elsewhere if page editing moved the annotation.
+    if (pageNumber) {
+        if (const Page *page = pages.value(*pageNumber)) {
+            if (Annotation *annotation = page->annotation(uniqueName)) {
+                return annotation;
+            }
+        }
+    }
     for (int i = 0; i < pages.size(); ++i) {
         if (Annotation *annotation = pages[i]->annotation(uniqueName)) {
             if (pageNumber) {
@@ -113,7 +122,7 @@ Annotation *findAnnotationByUniqueName(const QList<Page *> &pages, const QString
 
 void rebindAnnotationByUniqueName(const QList<Page *> &pages, const QString &uniqueName, Annotation *&annotation, int &pageNumber)
 {
-    int foundPageNumber = -1;
+    int foundPageNumber = pageNumber;
     Annotation *foundAnnotation = findAnnotationByUniqueName(pages, uniqueName, &foundPageNumber);
     annotation = foundAnnotation;
     pageNumber = foundAnnotation ? foundPageNumber : -1;
@@ -175,6 +184,42 @@ FormField *findFormByIdentity(const QList<Page *> &pages, int type, int id, cons
     return typeRectFallback;
 }
 
+static int newAnnotationIndex(const Page *page, const Annotation *annotation)
+{
+    // Keep highlights behind the other text marks, including older highlights.
+    const auto *markup = dynamic_cast<const HighlightAnnotation *>(annotation);
+    if (markup && markup->highlightType() == HighlightAnnotation::Highlight) {
+        return 0;
+    }
+
+    enum class Layer { TextMarkup, Drawing, Note };
+    const auto layer = [](const Annotation *item) {
+        if (item->subType() == Annotation::AHighlight || item->subType() == Annotation::ACaret) {
+            return Layer::TextMarkup;
+        }
+        // Image notes and LaTeX notes use PDF stamps. Ordinary stamp
+        // symbols still belong with the other drawings.
+        const auto *stamp = dynamic_cast<const StampAnnotation *>(item);
+        if (item->subType() == Annotation::AText || (stamp && (stamp->isOkularLatex() || stamp->stampIconName() == QLatin1String("Image")))) {
+            return Layer::Note;
+        }
+        return Layer::Drawing;
+    };
+
+    // Insert before the first higher layer. Never sort existing annotations:
+    // their order may come from the PDF or an explicit user action.
+    const auto target = layer(annotation);
+    if (page && target != Layer::Note) {
+        const auto existing = page->annotations();
+        for (int i = 0; i < existing.size(); ++i) {
+            if (layer(existing.at(i)) > target) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
 AddAnnotationCommand::AddAnnotationCommand(Okular::DocumentPrivate *docPriv, Okular::Annotation *annotation, int pageNumber)
     : m_docPriv(docPriv)
     , m_annotation(annotation)
@@ -194,11 +239,18 @@ AddAnnotationCommand::~AddAnnotationCommand()
 
 void AddAnnotationCommand::undo()
 {
+    if (!m_annotation) {
+        // A save while deleted cannot bind this command until the intervening
+        // remove command has put the annotation back on its page.
+        rebindAnnotationByUniqueName(m_docPriv->m_pagesVector, m_annotationUniqueName, m_annotation, m_pageNumber);
+    }
     if (!hasLiveAnnotationTarget(m_annotation, m_pageNumber)) {
         return;
     }
 
     moveViewportIfBoundingRectNotFullyVisible(m_annotation->boundingRectangle(), m_docPriv, m_pageNumber);
+    const Page *page = m_docPriv->m_pagesVector.value(m_pageNumber);
+    m_index = page ? page->annotations().indexOf(m_annotation) : -1;
     m_docPriv->performRemovePageAnnotation(m_pageNumber, m_annotation);
     m_done = false;
 }
@@ -210,7 +262,8 @@ void AddAnnotationCommand::redo()
     }
 
     moveViewportIfBoundingRectNotFullyVisible(m_annotation->boundingRectangle(), m_docPriv, m_pageNumber);
-    m_docPriv->performAddPageAnnotation(m_pageNumber, m_annotation);
+    const int index = m_index >= 0 ? m_index : newAnnotationIndex(m_docPriv->m_pagesVector.value(m_pageNumber), m_annotation);
+    m_docPriv->performAddPageAnnotation(m_pageNumber, m_annotation, index);
     // A newly inserted annotation receives its stable name during insertion.
     // Retain it before a save replaces the backend objects used by undo.
     m_annotationUniqueName = m_annotation->uniqueName();
@@ -250,7 +303,7 @@ void RemoveAnnotationCommand::undo()
     }
 
     moveViewportIfBoundingRectNotFullyVisible(m_annotation->boundingRectangle(), m_docPriv, m_pageNumber);
-    m_docPriv->performAddPageAnnotation(m_pageNumber, m_annotation);
+    m_docPriv->performAddPageAnnotation(m_pageNumber, m_annotation, m_index);
     m_done = false;
 }
 
@@ -260,6 +313,14 @@ void RemoveAnnotationCommand::redo()
         return;
     }
 
+    // A batch removal undoes its children in reverse. Save each position in
+    // the page as it exists immediately before this particular removal.
+    const Page *page = m_docPriv->m_pagesVector.value(m_pageNumber);
+    m_index = page ? page->annotations().indexOf(m_annotation) : -1;
+    if (m_index < 0 || !m_docPriv->m_parent->canRemovePageAnnotation(m_annotation)) {
+        setObsolete(true);
+        return;
+    }
     moveViewportIfBoundingRectNotFullyVisible(m_annotation->boundingRectangle(), m_docPriv, m_pageNumber);
     m_docPriv->performRemovePageAnnotation(m_pageNumber, m_annotation);
     m_done = true;
@@ -271,6 +332,49 @@ bool RemoveAnnotationCommand::refreshInternalPageReferences(const QList<Okular::
         rebindAnnotationByUniqueName(newPagesVector, m_annotationUniqueName, m_annotation, m_pageNumber);
     }
 
+    return true;
+}
+
+ReorderAnnotationCommand::ReorderAnnotationCommand(DocumentPrivate *document, Annotation *annotation, int page, int from, int to)
+    : m_document(document)
+    , m_uniqueName(annotation->uniqueName())
+    , m_page(page)
+    , m_from(from)
+    , m_to(to)
+{
+    setText(i18nc("Undo an annotation stacking change", "reorder annotation"));
+}
+
+void ReorderAnnotationCommand::apply(int index)
+{
+    // A save may replace the backend objects while the annotation is deleted.
+    // Resolve it when we actually undo, after the deletion has been undone.
+    const Page *page = m_document->m_pagesVector.value(m_page);
+    Annotation *annotation = page ? page->annotation(m_uniqueName) : nullptr;
+    if (annotation) {
+        moveViewportIfBoundingRectNotFullyVisible(annotation->boundingRectangle(), m_document, m_page);
+        m_document->performReorderPageAnnotation(m_page, annotation, index);
+    }
+}
+
+void ReorderAnnotationCommand::undo()
+{
+    apply(m_from);
+}
+
+void ReorderAnnotationCommand::redo()
+{
+    // Only put successful native edits on the undo stack.
+    if (m_firstRedo) {
+        m_firstRedo = false;
+    } else {
+        apply(m_to);
+    }
+}
+
+bool ReorderAnnotationCommand::refreshInternalPageReferences(const QList<Page *> &pages)
+{
+    findAnnotationByUniqueName(pages, m_uniqueName, &m_page);
     return true;
 }
 

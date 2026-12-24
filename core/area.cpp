@@ -8,6 +8,7 @@
 
 #include <QPolygonF>
 #include <QRect>
+#include <limits>
 
 #include "action.h"
 #include "annotations.h"
@@ -388,7 +389,11 @@ double ObjectRect::distanceSqr(double x, double y, double xScale, double yScale)
         return NormalizedRect(rect.x(), rect.y(), rect.right(), rect.bottom()).distanceSqr(x, y, xScale, yScale);
     }
     case OAnnotation: {
-        return static_cast<Annotation *>(m_object)->d_func()->distanceSqr(x, y, xScale, yScale);
+        auto *annotation = static_cast<Annotation *>(m_object);
+        if (annotation->flags() & Annotation::Hidden) {
+            return std::numeric_limits<double>::max();
+        }
+        return annotation->d_func()->distanceSqr(x, y, xScale, yScale);
     }
     case SourceRef: {
         const SourceRefObjectRect *sr = static_cast<const SourceRefObjectRect *>(this);

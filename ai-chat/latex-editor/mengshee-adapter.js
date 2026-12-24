@@ -9,7 +9,7 @@ const sdkOptions = {
     locale: "zh-CN",
     features: {
         equationNumbering: false,
-        mathFonts: "default"
+        mathFonts: "all"
     }
 };
 const message = error => String(error?.message || error);

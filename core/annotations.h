@@ -920,7 +920,8 @@ public:
     enum Capability {
         Addition,     ///< Generator can create native annotations
         Modification, ///< Generator can edit native annotations
-        Removal       ///< Generator can remove native annotations
+        Removal,      ///< Generator can remove native annotations
+        Reordering    ///< Generator can change the native painting order
     };
 
     AnnotationProxy();
@@ -967,6 +968,12 @@ public:
      * appearance. This is used for in-process annotation clipboard transfers.
      */
     virtual std::shared_ptr<void> annotationAppearance(const Annotation *annotation) const;
+
+    /** Apply a bottom-to-top order without replacing annotation objects.
+     * @p inserted identifies a newly added or restored object, or is null
+     * when moving existing annotations between layers.
+     */
+    virtual bool reorderAnnotations(int page, const QList<Annotation *> &order, Annotation *inserted);
 };
 
 class OKULARCORE_EXPORT TextAnnotation : public Annotation

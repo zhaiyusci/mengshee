@@ -73,6 +73,7 @@ const QStringList specialStyleAttributes = {QStringLiteral("color"),
                                             QStringLiteral("align"),
                                             QStringLiteral("latexPadding"),
                                             QStringLiteral("latexBodyFont"),
+                                            QStringLiteral("latexMathFont"),
                                             QStringLiteral("latexLineSpacing"),
                                             QStringLiteral("latexFontSize")};
 void restoreSpecialToolStyle(QDomElement tool, const QString &key)
@@ -2191,6 +2192,7 @@ int PageViewAnnotator::selectStampTool(const QString &stampSymbol, bool imageDef
     annotationElement.removeAttribute(QStringLiteral("latexPadding"));
     annotationElement.removeAttribute(QStringLiteral("latexFontSize"));
     annotationElement.removeAttribute(QStringLiteral("latexBodyFont"));
+    annotationElement.removeAttribute(QStringLiteral("latexMathFont"));
     annotationElement.removeAttribute(QStringLiteral("latexLineSpacing"));
     annotationElement.removeAttribute(QStringLiteral("latexLayoutWidth"));
     annotationElement.removeAttribute(QStringLiteral("latexDefaultLayoutWidth"));
@@ -2321,6 +2323,7 @@ int PageViewAnnotator::selectTemplateTextTool(const QString &templateData, const
     annotationElement.removeAttribute(QStringLiteral("latexPadding"));
     annotationElement.removeAttribute(QStringLiteral("latexFontSize"));
     annotationElement.removeAttribute(QStringLiteral("latexBodyFont"));
+    annotationElement.removeAttribute(QStringLiteral("latexMathFont"));
     annotationElement.removeAttribute(QStringLiteral("latexLineSpacing"));
     annotationElement.removeAttribute(QStringLiteral("latexLayoutWidth"));
     annotationElement.removeAttribute(QStringLiteral("latexDefaultLayoutWidth"));

@@ -603,6 +603,13 @@ public:
      */
     void addPageAnnotation(int page, Annotation *annotation);
 
+    enum class AnnotationOrder { BringToFront, BringForward, SendBackward, SendToBack };
+
+    /** Whether this operation would change the page's annotation stacking order. */
+    bool canReorderPageAnnotation(int page, const Annotation *annotation, AnnotationOrder operation) const;
+    /** Change the painting and hit-testing order in one undoable step. */
+    bool reorderPageAnnotation(int page, Annotation *annotation, AnnotationOrder operation);
+
     /** Next document-wide Numbered Callout display number, or zero if exhausted. */
     int nextOrderedCalloutNumber() const;
     /** Next automatically assigned sorting ID, independent of display numbers. */

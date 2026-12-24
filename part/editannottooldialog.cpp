@@ -282,6 +282,7 @@ QDomDocument EditAnnotToolDialog::toolXml() const
             annotationElement.setAttribute(QStringLiteral("latexCallout"), sa->latexNoteType() == Okular::Annotation::LatexNoteCallout || sa->latexNoteType() == Okular::Annotation::LatexNoteOrderedCallout ? 1 : 0);
             annotationElement.setAttribute(QStringLiteral("orderedCallout"), sa->latexNoteType() == Okular::Annotation::LatexNoteOrderedCallout ? 1 : 0);
             annotationElement.setAttribute(QStringLiteral("latexBodyFont"), sa->latexBodyFont);
+            annotationElement.setAttribute(QStringLiteral("latexMathFont"), sa->latexMathFont);
             annotationElement.setAttribute(QStringLiteral("latexLineSpacing"), QString::number(sa->latexLineSpacing));
             annotationElement.setAttribute(QStringLiteral("color"), sa->latexFillColor().name(QColor::HexArgb));
             annotationElement.setAttribute(QStringLiteral("borderColor"), sa->latexBorderColor().name(QColor::HexArgb));
@@ -534,6 +535,7 @@ void EditAnnotToolDialog::loadTool(const QDomElement &toolElement)
             sa->setLatexPadding(annotationElement.attribute(QStringLiteral("latexPadding"), QStringLiteral("3")).toDouble());
             sa->setLatexFontSize(annotationElement.attribute(QStringLiteral("latexFontSize")).toDouble());
             sa->latexBodyFont = annotationElement.attribute(QStringLiteral("latexBodyFont"));
+            sa->latexMathFont = annotationElement.attribute(QStringLiteral("latexMathFont"));
             const double spacing = annotationElement.attribute(QStringLiteral("latexLineSpacing")).toDouble();
             if (spacing >= 0.5 && spacing <= 4.0) {
                 sa->latexLineSpacing = spacing;

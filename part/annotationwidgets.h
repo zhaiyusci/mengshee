@@ -158,6 +158,7 @@ class StampToolAnnotation final : public Okular::StampAnnotation
 {
 public:
     QString latexBodyFont;
+    QString latexMathFont;
     double latexLineSpacing = 1.2;
 };
 
@@ -182,6 +183,8 @@ private:
     KColorButton *m_latexFillColorBn {nullptr};
     KColorButton *m_latexBorderColorBn {nullptr};
     QLineEdit *m_latexBodyFont {nullptr};
+    QComboBox *m_latexMathFont {nullptr};
+    int m_initialMathFontIndex = 0;
     QDoubleSpinBox *m_latexLineSpacing {nullptr};
     QDoubleSpinBox *m_latexFontSize {nullptr};
     QDoubleSpinBox *m_latexPadding {nullptr};

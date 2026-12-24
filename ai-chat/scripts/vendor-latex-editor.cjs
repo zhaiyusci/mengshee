@@ -16,7 +16,7 @@ const work = fs.mkdtempSync(path.join(aiChat, ".latex-editor-"));
 const staged = path.join(work, "next");
 const previous = path.join(work, "previous");
 try {
-    execFileSync(process.execPath, [assetCopier, path.join(staged, "sdk"), "--math-fonts", "default"], {stdio: "inherit"});
+    execFileSync(process.execPath, [assetCopier, path.join(staged, "sdk"), "--math-fonts", "all"], {stdio: "inherit"});
     fs.copyFileSync(require.resolve("vulgar-sdk"), path.join(staged, "sdk-client.js"));
     for (const file of ["document.html", "mengshee-adapter.js", "mengshee-adapter.css", "latex-document.mjs"]) {
         fs.copyFileSync(path.join(aiChat, "latex-editor", file), path.join(staged, file));

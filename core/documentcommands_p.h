@@ -65,6 +65,7 @@ private:
     Okular::Annotation *m_annotation;
     QString m_annotationUniqueName;
     int m_pageNumber;
+    int m_index = -1;
     bool m_done;
 };
 
@@ -83,7 +84,26 @@ private:
     Okular::Annotation *m_annotation;
     QString m_annotationUniqueName;
     int m_pageNumber;
+    int m_index = -1;
     bool m_done;
+};
+
+class ReorderAnnotationCommand : public OkularUndoCommand
+{
+public:
+    ReorderAnnotationCommand(DocumentPrivate *document, Annotation *annotation, int page, int from, int to);
+    void undo() override;
+    void redo() override;
+    bool refreshInternalPageReferences(const QList<Page *> &pages) override;
+
+private:
+    void apply(int index);
+    DocumentPrivate *m_document;
+    QString m_uniqueName;
+    int m_page;
+    int m_from;
+    int m_to;
+    bool m_firstRedo = true;
 };
 
 class ModifyAnnotationPropertiesCommand : public OkularUndoCommand

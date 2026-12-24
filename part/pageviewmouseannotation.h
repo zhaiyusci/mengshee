@@ -81,7 +81,7 @@ public:
 
     /* Process a mouse press event. eventPos: Mouse position in content area coordinates.
      * Returns whether the annotation interaction claimed the press. */
-    bool routeMousePressEvent(PageViewItem *pageViewItem, const QPoint eventPos);
+    bool routeMousePressEvent(PageViewItem *pageViewItem, const QPoint eventPos, bool cycle);
 
     /* Process a mouse release event. */
     void routeMouseReleaseEvent();

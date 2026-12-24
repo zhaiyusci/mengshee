@@ -144,6 +144,15 @@ add_executable(mupdf_rotation_ui_test EXCLUDE_FROM_ALL autotests/rotationuitest.
 target_link_libraries(mupdf_rotation_ui_test PRIVATE mengshee_pdf_runtime okularpart okularcore Qt6::Widgets Qt6::Test KF6::ConfigCore KF6::Parts)
 add_dependencies(mupdf_rotation_ui_test okularGenerator_mupdf)
 
+add_executable(mupdf_annotation_order_test EXCLUDE_FROM_ALL autotests/annotationordertest.cpp)
+target_link_libraries(mupdf_annotation_order_test PRIVATE okularpart okularcore Qt6::Widgets Qt6::PrintSupport Qt6::Test KF6::ConfigCore KF6::Parts)
+add_dependencies(mupdf_annotation_order_test okularGenerator_mupdf)
+if(BUILD_TESTING)
+    add_test(NAME mupdf_annotation_order_test COMMAND mupdf_annotation_order_test)
+    set_target_properties(mupdf_annotation_order_test PROPERTIES EXCLUDE_FROM_ALL FALSE)
+    set_tests_properties(mupdf_annotation_order_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 add_executable(mupdf_ai_page_test EXCLUDE_FROM_ALL autotests/aipageanalysistest.cpp)
 target_link_libraries(mupdf_ai_page_test PRIVATE okularpart okularcore Qt6::Widgets Qt6::Network Qt6::Test KF6::ConfigCore KF6::Parts)
 add_dependencies(mupdf_ai_page_test okularGenerator_mupdf)

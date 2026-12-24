@@ -158,8 +158,10 @@ public:
     bool cancelRenderingBecauseOf(PixmapRequest *executingRequest, PixmapRequest *newRequest);
 
     // Methods that implement functionality needed by undo commands
-    void performAddPageAnnotation(int page, Annotation *annotation);
+    void performAddPageAnnotation(int page, Annotation *annotation, int index = -1);
     void performRemovePageAnnotation(int page, Annotation *annotation);
+    bool setAnnotationPosition(int page, Annotation *annotation, int index, bool inserting);
+    bool performReorderPageAnnotation(int page, Annotation *annotation, int index);
     void performModifyPageAnnotation(int page, Annotation *annotation, bool appearanceChanged);
     void performSetAnnotationContents(const QString &newContents, Annotation *annot, int pageNumber);
 

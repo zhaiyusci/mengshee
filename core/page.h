@@ -261,7 +261,7 @@ public:
     const PageTransition *transition() const;
 
     /**
-     * Returns the list of annotations of the page.
+     * Returns the list of annotations of the page, from back to front.
      */
     QList<Annotation *> annotations() const;
 

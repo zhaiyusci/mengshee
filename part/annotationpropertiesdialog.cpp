@@ -38,6 +38,7 @@ struct LatexStampRenderState {
     QColor borderColor;
     double padding = Okular::LatexNoteGeometry::defaultPaddingPoints();
     double fontSize = 0.0;
+    QString editorData;
 };
 
 LatexStampRenderState latexStampRenderState(const Okular::StampAnnotation *annotation)
@@ -54,12 +55,14 @@ LatexStampRenderState latexStampRenderState(const Okular::StampAnnotation *annot
     state.borderColor = LatexNoteUtils::borderColorForLatexAnnotation(annotation);
     state.padding = LatexNoteUtils::paddingForLatexAnnotation(annotation);
     state.fontSize = LatexNoteUtils::fontSizeForLatexAnnotation(annotation);
+    state.editorData = annotation->latexEditorData();
     return state;
 }
 
 bool latexStampRenderStateChanged(const LatexStampRenderState &before, const LatexStampRenderState &after)
 {
-    return before.latex != after.latex || before.boxed != after.boxed || before.textColor != after.textColor || qAbs(before.padding - after.padding) > 1e-6 || qAbs(before.fontSize - after.fontSize) > 1e-6;
+    return before.latex != after.latex || before.boxed != after.boxed || before.textColor != after.textColor || before.editorData != after.editorData
+        || qAbs(before.padding - after.padding) > 1e-6 || qAbs(before.fontSize - after.fontSize) > 1e-6;
 }
 }
 

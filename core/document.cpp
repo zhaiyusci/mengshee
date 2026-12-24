@@ -1123,7 +1123,7 @@ DocumentViewport DocumentPrivate::nextDocumentViewport() const
     return ret;
 }
 
-void DocumentPrivate::performAddPageAnnotation(int page, Annotation *annotation)
+void DocumentPrivate::performAddPageAnnotation(int page, Annotation *annotation, int index)
 {
     Okular::SaveInterface *iface = qobject_cast<Okular::SaveInterface *>(m_generator);
     AnnotationProxy *proxy = iface ? iface->annotationProxy() : nullptr;
@@ -1147,6 +1147,12 @@ void DocumentPrivate::performAddPageAnnotation(int page, Annotation *annotation)
         proxy->notifyAddition(annotation, page);
     }
 
+    // The generator has created its native object. Finish insertion before
+    // observers see the page, without recording a separate order change.
+    if (index >= 0) {
+        setAnnotationPosition(page, annotation, index, true);
+    }
+
     // notify observers about the change
     notifyAnnotationChanges(page);
 
@@ -1154,6 +1160,45 @@ void DocumentPrivate::performAddPageAnnotation(int page, Annotation *annotation)
         // Redraw everything, including ExternallyDrawn annotations
         refreshPixmaps(page);
     }
+}
+
+bool DocumentPrivate::setAnnotationPosition(int page, Annotation *annotation, int index, bool inserting)
+{
+    Page *kp = m_pagesVector.value(page);
+    if (!kp || !annotation || index < 0 || index >= kp->m_annotations.size()) {
+        return false;
+    }
+    const int from = kp->m_annotations.indexOf(annotation);
+    if (from < 0 || (from == index && !inserting)) {
+        return false;
+    }
+
+    if (annotation->flags() & Annotation::ExternallyDrawn) {
+        auto *iface = qobject_cast<SaveInterface *>(m_generator);
+        AnnotationProxy *proxy = iface ? iface->annotationProxy() : nullptr;
+        if (!proxy || !proxy->supports(AnnotationProxy::Reordering)) {
+            return false;
+        }
+        auto order = kp->m_annotations;
+        order.move(from, index);
+        if (!proxy->reorderAnnotations(page, order, inserting ? annotation : nullptr)) {
+            return false;
+        }
+    }
+    if (from != index) {
+        kp->d->moveAnnotation(from, index);
+    }
+    return true;
+}
+
+bool DocumentPrivate::performReorderPageAnnotation(int page, Annotation *annotation, int index)
+{
+    if (!setAnnotationPosition(page, annotation, index, false)) {
+        return false;
+    }
+    notifyAnnotationChanges(page);
+    refreshPixmaps(page);
+    return true;
 }
 
 void DocumentPrivate::performRemovePageAnnotation(int page, Annotation *annotation)
@@ -1181,7 +1226,7 @@ void DocumentPrivate::performRemovePageAnnotation(int page, Annotation *annotati
             proxy->notifyRemoval(annotation, page);
         }
 
-        kp->removeAnnotation(annotation); // Also destroys the object
+        kp->removeAnnotation(annotation); // The undo command owns the detached object.
 
         // in case of success, notify observers about the change
         notifyAnnotationChanges(page);
@@ -2622,6 +2667,22 @@ void DocumentPrivate::clearAndWaitForRequests()
     } while (startEventLoop);
 }
 
+static bool refreshUndoCommandReferences(const QUndoCommand *command, const QList<Page *> &pages)
+{
+    // QUndoStack::beginMacro wraps e.g. a batch deletion in a plain
+    // QUndoCommand. Its children also need the new page/annotation pointers.
+    if (auto *edit = dynamic_cast<OkularUndoCommand *>(const_cast<QUndoCommand *>(command))) {
+        return edit->refreshInternalPageReferences(pages);
+    }
+    bool valid = true;
+    for (int i = 0; i < command->childCount(); ++i) {
+        if (!refreshUndoCommandReferences(command->child(i), pages)) {
+            valid = false;
+        }
+    }
+    return valid;
+}
+
 void DocumentPrivate::publishPageTopologyChange(Page *retiredPage)
 {
     // FIFO entries are page indices; insertions/removals invalidate those indices.
@@ -2636,11 +2697,8 @@ void DocumentPrivate::publishPageTopologyChange(Page *retiredPage)
 
     bool undoReferencesValid = true;
     for (int i = 0; i < m_undoStack->count(); ++i) {
-        QUndoCommand *command = const_cast<QUndoCommand *>(m_undoStack->command(i));
-        if (auto *okularCommand = dynamic_cast<OkularUndoCommand *>(command)) {
-            if (!okularCommand->refreshInternalPageReferences(m_pagesVector)) {
-                undoReferencesValid = false;
-            }
+        if (!refreshUndoCommandReferences(m_undoStack->command(i), m_pagesVector)) {
+            undoReferencesValid = false;
         }
     }
     // Waiting for the executing requests above runs an event loop, and a view
@@ -4561,6 +4619,53 @@ void Document::addPageAnnotation(int page, Annotation *annotation)
     d->m_undoStack->push(uc);
 }
 
+static int annotationOrderDestination(int from, int count, Document::AnnotationOrder operation)
+{
+    switch (operation) {
+    case Document::AnnotationOrder::BringToFront:
+        return count - 1;
+    case Document::AnnotationOrder::BringForward:
+        return from + 1;
+    case Document::AnnotationOrder::SendBackward:
+        return from - 1;
+    case Document::AnnotationOrder::SendToBack:
+        return 0;
+    }
+    return -1;
+}
+
+bool Document::canReorderPageAnnotation(int page, const Annotation *annotation, AnnotationOrder operation) const
+{
+    const Page *kp = d->m_pagesVector.value(page);
+    if (!kp || !annotation) {
+        return false;
+    }
+    const int from = kp->m_annotations.indexOf(annotation);
+    const int to = annotationOrderDestination(from, kp->m_annotations.size(), operation);
+    if (from < 0 || from == to || to < 0 || to >= kp->m_annotations.size() || !canModifyPageAnnotation(annotation)
+        || annotation->subType() == Annotation::AWidget || (annotation->flags() & (Annotation::DenyDelete | Annotation::Hidden))) {
+        return false;
+    }
+    auto *iface = qobject_cast<SaveInterface *>(d->m_generator);
+    AnnotationProxy *proxy = iface ? iface->annotationProxy() : nullptr;
+    return proxy && proxy->supports(AnnotationProxy::Reordering);
+}
+
+bool Document::reorderPageAnnotation(int page, Annotation *annotation, AnnotationOrder operation)
+{
+    if (!canReorderPageAnnotation(page, annotation, operation)) {
+        return false;
+    }
+    const auto &annotations = d->m_pagesVector.at(page)->m_annotations;
+    const int from = annotations.indexOf(annotation);
+    const int to = annotationOrderDestination(from, annotations.size(), operation);
+    if (!d->performReorderPageAnnotation(page, annotation, to)) {
+        return false;
+    }
+    d->m_undoStack->push(new ReorderAnnotationCommand(d, annotation, page, from, to));
+    return true;
+}
+
 std::shared_ptr<void> Document::annotationAppearance(const Annotation *annotation) const
 {
     Okular::SaveInterface *iface = qobject_cast<Okular::SaveInterface *>(d->m_generator);
@@ -6389,21 +6494,18 @@ bool Document::swapBackingFile(const QString &newFileName, const QUrl &url, bool
             // back when the page-edit command is undone.
             bool undoReferencesValid = true;
             for (int i = 0; i < d->m_undoStack->count(); ++i) {
-                // Trust me on the const_cast ^_^
-                QUndoCommand *uc = const_cast<QUndoCommand *>(d->m_undoStack->command(i));
-                if (OkularUndoCommand *ouc = dynamic_cast<OkularUndoCommand *>(uc)) {
-                    try {
-                        if (!ouc->refreshInternalPageReferences(newPagesVector)) {
-                            qWarning() << "Document::swapBackingFile: refreshInternalPageReferences failed" << ouc;
-                            undoReferencesValid = false;
-                        }
-                    } catch (const std::exception &exception) {
-                        qCritical() << "Document::swapBackingFile: refreshing undo references failed:" << exception.what();
-                        undoReferencesValid = false;
-                    } catch (...) {
-                        qCritical() << "Document::swapBackingFile: refreshing undo references failed with an unknown exception";
+                const auto *command = d->m_undoStack->command(i);
+                try {
+                    if (!refreshUndoCommandReferences(command, newPagesVector)) {
+                        qWarning() << "Document::swapBackingFile: refreshInternalPageReferences failed" << command;
                         undoReferencesValid = false;
                     }
+                } catch (const std::exception &exception) {
+                    qCritical() << "Document::swapBackingFile: refreshing undo references failed:" << exception.what();
+                    undoReferencesValid = false;
+                } catch (...) {
+                    qCritical() << "Document::swapBackingFile: refreshing undo references failed with an unknown exception";
+                    undoReferencesValid = false;
                 }
             }
             if (!undoReferencesValid) {
@@ -6794,12 +6896,10 @@ bool Document::movePage(int sourcePageNumber, int destinationPageNumber, QString
     const auto refreshUndoReferences = [this]() -> bool {
         bool success = true;
         for (int i = 0; i < d->m_undoStack->count(); ++i) {
-            QUndoCommand *uc = const_cast<QUndoCommand *>(d->m_undoStack->command(i));
-            if (OkularUndoCommand *ouc = dynamic_cast<OkularUndoCommand *>(uc)) {
-                if (!ouc->refreshInternalPageReferences(d->m_pagesVector)) {
-                    qWarning() << "Document::movePage: refreshInternalPageReferences failed" << ouc;
-                    success = false;
-                }
+            const auto *command = d->m_undoStack->command(i);
+            if (!refreshUndoCommandReferences(command, d->m_pagesVector)) {
+                qWarning() << "Document::movePage: refreshInternalPageReferences failed" << command;
+                success = false;
             }
         }
         return success;

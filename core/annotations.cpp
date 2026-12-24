@@ -52,7 +52,10 @@ QString validatedLatexEditorData(const QString &data, QString source)
     QJsonObject root = QJsonDocument::fromJson(input).object();
     const auto document = root.value(QStringLiteral("document"));
     const auto settings = root.value(QStringLiteral("settings"));
-    if (!document.isString() || !QJsonDocument::fromJson(document.toString().toUtf8()).isObject() || (!settings.isUndefined() && !settings.isObject())) {
+    // A legacy source-only note can acquire a math font in Appearance
+    // before the visual editor has ever created an editable document.
+    const bool sourceOnly = document.isUndefined() && settings.toObject().size() == 1 && !settings.toObject().value(QStringLiteral("mathFont")).toString().isEmpty();
+    if ((!settings.isUndefined() && !settings.isObject()) || (!sourceOnly && !QJsonDocument::fromJson(document.toString().toUtf8()).isObject())) {
         return {};
     }
 
@@ -349,6 +352,11 @@ std::shared_ptr<void> AnnotationProxy::annotationAppearance(const Annotation *an
 {
     Q_UNUSED(annotation)
     return {};
+}
+
+bool AnnotationProxy::reorderAnnotations(int, const QList<Annotation *> &, Annotation *)
+{
+    return false;
 }
 
 // BEGIN Annotation implementation

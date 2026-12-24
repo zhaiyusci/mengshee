@@ -214,24 +214,37 @@ void AnnotationModelPrivate::notifyPageChanged(int page, int flags)
         }
         return;
     }
-    // case 4: existing branch, less items than annotations
-    //         => lookup and add annotations if not in the branch
+    // Insert at the page position, including new highlights and undeleted items.
     if (annots.count() > annItem->children.count()) {
-        for (Okular::Annotation *ref : annots) {
-            bool found = false;
-            int count = annItem->children.count();
-            for (int i = 0; !found && i < count; ++i) {
-                if (ref == annItem->children.at(i)->annotation) {
-                    found = true;
-                }
-            }
-            if (!found) {
-                q->beginInsertRows(indexForItem(annItem), count, count);
-                new AnnItem(annItem, ref);
+        for (int i = 0; i < annots.size(); ++i) {
+            if (i == annItem->children.size() || annItem->children.at(i)->annotation != annots.at(i)) {
+                q->beginInsertRows(indexForItem(annItem), i, i);
+                new AnnItem(annItem, annots.at(i));
+                annItem->children.move(annItem->children.size() - 1, i);
                 q->endInsertRows();
             }
         }
         return;
+    }
+    // A stacking operation moves one existing row. Keep persistent indexes
+    // attached to their annotations instead of rebuilding the page branch.
+    for (int i = 0; i < annots.size(); ++i) {
+        if (annItem->children.at(i)->annotation == annots.at(i)) {
+            continue;
+        }
+        int last = annots.size() - 1;
+        while (last > i && annItem->children.at(last)->annotation == annots.at(last)) {
+            --last;
+        }
+        if (last > i) {
+            const bool forward = annItem->children.at(i)->annotation == annots.at(last);
+            const int from = forward ? i : last;
+            const QModelIndex parent = indexForItem(annItem);
+            q->beginMoveRows(parent, from, from, parent, forward ? last + 1 : i);
+            annItem->children.move(from, forward ? last : i);
+            q->endMoveRows();
+            return;
+        }
     }
     // case 5: the data of some annotation changed
     // TODO: what do we do in this case?

@@ -344,6 +344,61 @@ double fontSizeForLatexAnnotation(const Okular::Annotation *annotation)
     return annotation->latexFontSize();
 }
 
+const QList<QPair<QString, QString>> &mathFonts()
+{
+    // Vulgar's MathFont IDs and editor labels, with the SDK default first.
+    static const QList<QPair<QString, QString>> fonts {
+        {QStringLiteral("mathjax-newcm"), QStringLiteral("New Computer Modern")},
+        {QStringLiteral("mathjax-asana"), QStringLiteral("Asana Math")},
+        {QStringLiteral("mathjax-bonum"), QStringLiteral("TeX Gyre Bonum")},
+        {QStringLiteral("mathjax-dejavu"), QStringLiteral("TeX Gyre DejaVu")},
+        {QStringLiteral("mathjax-dinish"), QStringLiteral("DINish Math SemiCondensed")},
+        {QStringLiteral("mathjax-fira"), QStringLiteral("Fira Math")},
+        {QStringLiteral("mathjax-lete"), QStringLiteral("Lete Sans Math")},
+        {QStringLiteral("mathjax-modern"), QStringLiteral("Latin Modern")},
+        {QStringLiteral("mathjax-noto"), QStringLiteral("Noto Sans Math")},
+        {QStringLiteral("mathjax-pagella"), QStringLiteral("TeX Gyre Pagella")},
+        {QStringLiteral("mathjax-schola"), QStringLiteral("TeX Gyre Schola")},
+        {QStringLiteral("mathjax-stix2"), QStringLiteral("STIX Two Math")},
+        {QStringLiteral("mathjax-termes"), QStringLiteral("TeX Gyre Termes")},
+        {QStringLiteral("mathjax-tex"), QStringLiteral("MathJax TeX")},
+    };
+    return fonts;
+}
+
+QString mathFontForLatexAnnotation(const Okular::StampAnnotation *annotation)
+{
+    const auto model = QJsonDocument::fromJson(annotation->latexEditorData().toUtf8()).object();
+    const auto document = QJsonDocument::fromJson(model.value(QStringLiteral("document")).toString().toUtf8()).object();
+    const auto font = document.value(QStringLiteral("typography")).toObject().value(QStringLiteral("mathFont"));
+    return font.toString(model.value(QStringLiteral("settings")).toObject().value(QStringLiteral("mathFont")).toString());
+}
+
+bool setMathFontForLatexAnnotation(Okular::StampAnnotation *annotation, const QString &font)
+{
+    const QString previous = annotation->latexEditorData();
+    auto model = QJsonDocument::fromJson(previous.toUtf8()).object();
+    auto settings = model.value(QStringLiteral("settings")).toObject();
+    settings.insert(QStringLiteral("mathFont"), font);
+    model.insert(QStringLiteral("settings"), settings);
+
+    // The SDK reads the document's typography before the saved settings.
+    // Source-only notes must still be imported from their original LaTeX.
+    if (model.contains(QStringLiteral("document"))) {
+        auto document = QJsonDocument::fromJson(model.value(QStringLiteral("document")).toString().toUtf8()).object();
+        auto typography = document.value(QStringLiteral("typography")).toObject();
+        typography.insert(QStringLiteral("mathFont"), font);
+        document.insert(QStringLiteral("typography"), typography);
+        model.insert(QStringLiteral("document"), QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Compact)));
+    }
+    annotation->setLatexEditorData(QString::fromUtf8(QJsonDocument(model).toJson(QJsonDocument::Compact)));
+    if (annotation->latexEditorData().isEmpty()) {
+        annotation->setLatexEditorData(previous);
+        return false;
+    }
+    return true;
+}
+
 double layoutWidthForLatexAnnotation(const Okular::Annotation *annotation, const Okular::Page *page)
 {
     if (!annotation) {
@@ -512,6 +567,7 @@ RenderResult renderAppearancePdf(const QString &latexInput, const QColor &textCo
 static QString applyMathJaxEdit(QWidget *parent, Okular::Document *document, int pageNumber, Okular::StampAnnotation *annotation, const GuiUtils::MathJaxSession::Result &output)
 {
     const auto editSource = output.edited.value(QStringLiteral("source"));
+    const auto editDocument = output.edited.value(QStringLiteral("document"));
     const QString source = editSource.toString();
     const QJsonObject settings = output.edited.value(QStringLiteral("settings")).toObject();
     const double padding = settings.value(QStringLiteral("paddingPt")).toDouble(-1.0);
@@ -522,12 +578,12 @@ static QString applyMathJaxEdit(QWidget *parent, Okular::Document *document, int
     const QString fillName = settings.value(QStringLiteral("fillColor")).toString();
     const QColor fill = fillName.isEmpty() ? QColor(Qt::transparent) : QColor(fillName);
     const QColor border(settings.value(QStringLiteral("borderColor")).toString());
-    if (!editSource.isString() || source.size() > 250000 || source.contains(QChar(u'\0')) || padding < 0 || padding > 144 || width < 1 || width > 14400
+    if (!editSource.isString() || !editDocument.isString() || source.size() > 250000 || source.contains(QChar(u'\0')) || padding < 0 || padding > 144 || width < 1 || width > 14400
         || fontSize < 1 || fontSize > 200 || borderWidth < 0 || borderWidth > 24 || !color.isValid() || !fill.isValid() || !border.isValid()) {
         return i18n("The LaTeX editor returned invalid note settings.");
     }
 
-    const QJsonObject model {{QStringLiteral("document"), output.edited.value(QStringLiteral("document"))}, {QStringLiteral("settings"), settings}};
+    const QJsonObject model {{QStringLiteral("document"), editDocument}, {QStringLiteral("settings"), settings}};
     const QString editorData = QString::fromUtf8(QJsonDocument(model).toJson(QJsonDocument::Compact));
     // Check the model before starting the annotation's undo transaction.
     Okular::StampAnnotation candidate;
@@ -578,6 +634,13 @@ bool openMathJaxEditor(QWidget *parent, Okular::Document *document, int pageNumb
     // Legacy notes may also lack editor data. Only seed a newly created note.
     if (!creationTool.isNull() && editorData.isEmpty()) {
         settings.insert(QStringLiteral("bodyFont"), creationTool.attribute(QStringLiteral("latexBodyFont")));
+        const QString font = creationTool.attribute(QStringLiteral("latexMathFont"));
+        for (const auto &entry : mathFonts()) {
+            if (entry.first == font) {
+                settings.insert(QStringLiteral("mathFont"), font);
+                break;
+            }
+        }
         settings.insert(QStringLiteral("lineSpacing"), creationTool.attribute(QStringLiteral("latexLineSpacing"), QStringLiteral("1.2")).toDouble());
     }
     const QColor fillColor = fillColorForLatexAnnotation(stamp);

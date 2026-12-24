@@ -5096,7 +5096,7 @@ void PageView::mousePressEvent(QMouseEvent *e)
     // text selection continues normally when no annotation claims it.
     if (leftButton && (d->mouseMode == Okular::Settings::EnumMouseMode::Browse || d->mouseMode == Okular::Settings::EnumMouseMode::TextSelect)) {
         PageViewItem *pageItem = pickItemOnPoint(eventPos.x(), eventPos.y());
-        if ((pageItem || d->mouseAnnotation->isFocused()) && d->mouseAnnotation->routeMousePressEvent(pageItem, eventPos)) {
+        if ((pageItem || d->mouseAnnotation->isFocused()) && d->mouseAnnotation->routeMousePressEvent(pageItem, eventPos, e->modifiers() == Qt::AltModifier)) {
             d->mousePressLinkObject = nullptr;
             d->mouseTextSelecting = false;
             d->mouseSelectPos = QPointF();
@@ -6201,6 +6201,13 @@ void PageView::mouseDoubleClickEvent(QMouseEvent *e)
         return;
     }
     if (isOcrTextEditing()) {
+        mousePressEvent(e);
+        return;
+    }
+    // Qt reports every second rapid Alt-click as a double click. Continue
+    // cycling instead of opening the foreground annotation's editor.
+    if (e->button() == Qt::LeftButton && e->modifiers() == Qt::AltModifier && !(d->annotator && d->annotator->active())
+        && (d->mouseMode == Okular::Settings::EnumMouseMode::Browse || d->mouseMode == Okular::Settings::EnumMouseMode::TextSelect)) {
         mousePressEvent(e);
         return;
     }

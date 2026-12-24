@@ -47,6 +47,7 @@
 #include "gui/guiutils.h"
 #include "gui/pagepainter.h"
 #include "latex/mathjaxbackend.h"
+#include "latexnoteutils.h"
 
 #define FILEATTACH_ICONSIZE 48
 
@@ -586,7 +587,8 @@ void StampAnnotationWidget::createStyleWidget(QFormLayout *formlayout)
     addVerticalSpacer(formlayout);
 
     if (m_stampAnn->isOkularLatex()) {
-        auto *tool = GuiUtils::mathJaxSelected() ? dynamic_cast<StampToolAnnotation *>(m_stampAnn) : nullptr;
+        const bool vulgar = GuiUtils::mathJaxSelected() || !m_stampAnn->latexEditorData().isEmpty();
+        auto *tool = vulgar ? dynamic_cast<StampToolAnnotation *>(m_stampAnn) : nullptr;
         if (tool) {
             m_latexBodyFont = new QLineEdit(tool->latexBodyFont, widget);
             m_latexBodyFont->setObjectName(QStringLiteral("latexBodyFont"));
@@ -613,6 +615,19 @@ void StampAnnotationWidget::createStyleWidget(QFormLayout *formlayout)
         m_latexFontSize->setValue(tool && m_stampAnn->latexFontSize() <= 0 ? 10.0 : m_stampAnn->latexFontSize());
         formlayout->addRow(i18n("&Font size:"), m_latexFontSize);
         connect(m_latexFontSize, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AnnotationWidget::dataChanged);
+
+        if (vulgar) {
+            m_latexMathFont = new QComboBox(widget);
+            m_latexMathFont->setObjectName(QStringLiteral("latexMathFont"));
+            for (const auto &[id, name] : LatexNoteUtils::mathFonts()) {
+                m_latexMathFont->addItem(name, id);
+            }
+            const QString font = tool ? tool->latexMathFont : LatexNoteUtils::mathFontForLatexAnnotation(m_stampAnn);
+            m_initialMathFontIndex = qMax(0, m_latexMathFont->findData(font));
+            m_latexMathFont->setCurrentIndex(m_initialMathFontIndex);
+            formlayout->addRow(i18nc("@label:listbox LaTeX note", "Math font:"), m_latexMathFont);
+            connect(m_latexMathFont, &QComboBox::currentIndexChanged, this, &AnnotationWidget::dataChanged);
+        }
 
         if (tool) {
             m_latexLineSpacing = new QDoubleSpinBox(widget);
@@ -699,7 +714,15 @@ void StampAnnotationWidget::applyChanges()
         if (m_latexBodyFont) {
             auto *tool = static_cast<StampToolAnnotation *>(m_stampAnn);
             tool->latexBodyFont = normalizedBodyFonts(m_latexBodyFont->text());
+            tool->latexMathFont = m_latexMathFont->currentData().toString();
             tool->latexLineSpacing = m_latexLineSpacing->value();
+        } else if (m_latexMathFont && m_initialMathFontIndex != m_latexMathFont->currentIndex()) {
+            if (LatexNoteUtils::setMathFontForLatexAnnotation(m_stampAnn, m_latexMathFont->currentData().toString())) {
+                m_initialMathFontIndex = m_latexMathFont->currentIndex();
+            } else {
+                m_latexMathFont->setCurrentIndex(m_initialMathFontIndex);
+                KMessageBox::error(m_latexMathFont, i18n("Could not save the math font. The note kept its original font."));
+            }
         }
         if (m_latexFontSize) {
             m_stampAnn->setLatexFontSize(m_latexFontSize->value());

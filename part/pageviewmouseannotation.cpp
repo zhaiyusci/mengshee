@@ -807,8 +807,32 @@ MouseAnnotation::~MouseAnnotation()
 {
 }
 
-bool MouseAnnotation::routeMousePressEvent(PageViewItem *pageViewItem, const QPoint eventPos)
+bool MouseAnnotation::routeMousePressEvent(PageViewItem *pageViewItem, const QPoint eventPos, bool cycle)
 {
+    // Alt-click walks the visible stack without moving it. Do this before
+    // testing handles, since a selected annotation may cover every other one.
+    if (cycle && pageViewItem) {
+        const auto hits = pageViewItem->page()->objectRects(Okular::ObjectRect::OAnnotation,
+                                                            pageViewItem->absToPageX(eventPos.x()),
+                                                            pageViewItem->absToPageY(eventPos.y()),
+                                                            pageViewItem->uncroppedWidth(),
+                                                            pageViewItem->uncroppedHeight());
+        QList<Okular::Annotation *> stack;
+        for (const auto *rect : hits) {
+            auto *annotation = static_cast<const Okular::AnnotationObjectRect *>(rect)->annotation();
+            if (annotation && annotation->subType() != Okular::Annotation::AWidget) {
+                stack.append(annotation);
+            }
+        }
+        if (!stack.isEmpty()) {
+            const int current = pageViewItem == m_focusedAnnotation.pageViewItem ? stack.indexOf(m_focusedAnnotation.annotation) : -1;
+            m_handle = RH_None;
+            m_mousePosition = eventPos - pageViewItem->uncroppedGeometry().topLeft();
+            focusAnnotation(pageViewItem, stack.at((current + 1) % stack.size()));
+            return true;
+        }
+    }
+
     PageViewItem *interactionPageItem = pageViewItem;
     if (!interactionPageItem && m_focusedAnnotation.isValid()) {
         interactionPageItem = m_focusedAnnotation.pageViewItem;
@@ -935,7 +959,7 @@ void MouseAnnotation::routeKeyPressEvent(const QKeyEvent *e)
         cancel();
         break;
     case Qt::Key_Delete:
-        if (m_focusedAnnotation.isValid()) {
+        if (m_focusedAnnotation.isValid() && m_document->isAllowed(Okular::AllowNotes) && m_document->canRemovePageAnnotation(m_focusedAnnotation.annotation)) {
             AnnotationDescription adToBeDeleted = m_focusedAnnotation;
             cancel();
             m_document->removePageAnnotation(adToBeDeleted.pageNumber, adToBeDeleted.annotation);

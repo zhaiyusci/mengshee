@@ -21,6 +21,7 @@ public:
     void notifyAddition(Okular::Annotation *, int) override;
     void notifyModification(const Okular::Annotation *, int, bool) override;
     void notifyRemoval(Okular::Annotation *, int) override;
+    bool reorderAnnotations(int page, const QList<Okular::Annotation *> &order, Okular::Annotation *inserted) override;
     void load(pdf_page *, Okular::Page *);
     void clear();
     void preparePageRotation(Okular::Page *page, bool followPage);

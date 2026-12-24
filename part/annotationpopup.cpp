@@ -294,6 +294,7 @@ void AnnotationPopup::addActionsToMenu(QMenu *menu)
         }
 
         if (onlyOne) {
+            addOrderActions(menu, pair);
             addRotationActions(menu, pair);
             addTemplateAnnotationActions(menu, pair);
         }
@@ -367,6 +368,7 @@ void AnnotationPopup::addActionsToMenu(QMenu *menu)
                 connect(action, &QAction::triggered, menu, [this, pair] { doCopyAnnotationText(pair); });
             }
 
+            addOrderActions(menu, pair);
             addRotationActions(menu, pair);
             addTemplateAnnotationActions(menu, pair);
 
@@ -439,6 +441,31 @@ void AnnotationPopup::doCopyAnnotationText(AnnotPagePair pair)
         QClipboard *cb = QApplication::clipboard();
         cb->setText(text, QClipboard::Clipboard);
     }
+}
+
+void AnnotationPopup::addOrderActions(QMenu *menu, AnnotPagePair pair)
+{
+    using Order = Okular::Document::AnnotationOrder;
+    const bool canRaise = mDocument->canReorderPageAnnotation(pair.pageNumber, pair.annotation, Order::BringForward);
+    const bool canLower = mDocument->canReorderPageAnnotation(pair.pageNumber, pair.annotation, Order::SendBackward);
+    if (!canRaise && !canLower) {
+        return;
+    }
+
+    auto *arrange = menu->addMenu(i18nc("@title:menu Annotation stacking order", "Arrange"));
+    arrange->setObjectName(QStringLiteral("annotation_arrange"));
+    const auto addAction = [this, arrange, pair](const QString &name, const QString &label, Order order, bool enabled) {
+        QAction *action = arrange->addAction(label);
+        action->setObjectName(name);
+        action->setEnabled(enabled);
+        connect(action, &QAction::triggered, arrange, [this, pair, order] {
+            mDocument->reorderPageAnnotation(pair.pageNumber, pair.annotation, order);
+        });
+    };
+    addAction(QStringLiteral("annotation_bring_to_front"), i18nc("@action:inmenu Annotation", "Bring to Front"), Order::BringToFront, canRaise);
+    addAction(QStringLiteral("annotation_bring_forward"), i18nc("@action:inmenu Annotation", "Bring Forward"), Order::BringForward, canRaise);
+    addAction(QStringLiteral("annotation_send_backward"), i18nc("@action:inmenu Annotation", "Send Backward"), Order::SendBackward, canLower);
+    addAction(QStringLiteral("annotation_send_to_back"), i18nc("@action:inmenu Annotation", "Send to Back"), Order::SendToBack, canLower);
 }
 
 void AnnotationPopup::addRotationActions(QMenu *menu, AnnotPagePair pair)

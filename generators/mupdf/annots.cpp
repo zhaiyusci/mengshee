@@ -9,7 +9,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutex>
+#include <QSet>
 #include <QUuid>
+#include <QVariant>
 #include <algorithm>
 #include <cmath>
 #include <core/document.h>
@@ -71,6 +73,34 @@ void rotateStampAppearance(fz_context *ctx, pdf_annot *native, pdf_obj *ap, int 
 struct AppearanceTransfer {
     QByteArray pdf;
 };
+
+// The PDF array also includes links and form fields which have no counterpart
+// in Page::annotations(). Keep these offsets on the detached annotation only.
+struct RemovedPosition {
+    int index = 0;
+    int popup = -1;
+};
+
+void insertAtPosition(fz_context *ctx, pdf_obj *array, pdf_obj *object, RemovedPosition position)
+{
+    const int current = pdf_array_find(ctx, array, object);
+    if (current < 0)
+        fz_throw(ctx, FZ_ERROR_ARGUMENT, "Missing annotation in page array");
+    pdf_array_delete(ctx, array, current);
+    auto *popup = pdf_dict_get(ctx, object, PDF_NAME(Popup));
+    const int popupIndex = popup && position.popup >= 0 ? pdf_array_find(ctx, array, popup) : -1;
+    if (popupIndex >= 0) {
+        pdf_array_delete(ctx, array, popupIndex);
+        if (position.popup < position.index) {
+            std::swap(object, popup);
+            std::swap(position.index, position.popup);
+        }
+    }
+    pdf_array_insert(ctx, array, object, std::clamp(position.index, 0, pdf_array_len(ctx, array)));
+    if (popupIndex >= 0)
+        pdf_array_insert(ctx, array, popup, std::min(position.popup, pdf_array_len(ctx, array)));
+}
+
 Okular::NormalizedPoint normalized(fz_point p, fz_rect box)
 {
     return {(p.x - box.x0) / (box.x1 - box.x0), (p.y - box.y0) / (box.y1 - box.y0)};
@@ -277,6 +307,11 @@ Q_NEVER_INLINE void MuPDFAnnotationProxy::loadOne(pdf_annot *native, Okular::Pag
         annotation->setContents(QString::fromUtf8(pdf_annot_contents(ctx, native)));
         annotation->setAuthor(QString::fromUtf8(pdf_annot_author(ctx, native)));
         annotation->setUniqueName(textValue(ctx, object, "NM"));
+        // Keep unnamed imported objects identifiable across save/reload without
+        // writing a new /NM to an otherwise unmodified annotation dictionary.
+        if (annotation->uniqueName().isEmpty() && pdf_to_num(ctx, object) > 0) {
+            annotation->setUniqueName(QStringLiteral("mengshee-pdf-%1-%2").arg(pdf_to_num(ctx, pdf_annot_page(ctx, native)->obj)).arg(pdf_to_num(ctx, object)));
+        }
         annotation->setCreationDate(QDateTime::fromSecsSinceEpoch(pdf_annot_creation_date(ctx, native)));
         annotation->setModificationDate(QDateTime::fromSecsSinceEpoch(pdf_annot_modification_date(ctx, native)));
         int n = 0;
@@ -535,7 +570,7 @@ std::shared_ptr<void> MuPDFAnnotationProxy::annotationAppearance(const Okular::A
     QMutexLocker lock(m_generator->userMutex());
     auto *ctx = m_generator->m_context;
     auto *native = m_annotations.value(annotation);
-    if (!native || !pdf_dict_getp(ctx, pdf_annot_obj(ctx, native), "AP/N"))
+    if (!native)
         return {};
     auto result = std::make_shared<AppearanceTransfer>();
     pdf_document *copy = nullptr;
@@ -546,9 +581,12 @@ std::shared_ptr<void> MuPDFAnnotationProxy::annotationAppearance(const Okular::A
     fz_var(output);
     fz_try(ctx)
     {
+        auto *appearance = pdf_dict_get(ctx, pdf_annot_obj(ctx, native), PDF_NAME(AP));
+        if (!pdf_dict_get(ctx, appearance, PDF_NAME(N)))
+            fz_throw(ctx, FZ_ERROR_FORMAT, "Missing normal annotation appearance");
         copy = pdf_create_document(ctx);
         auto *root = pdf_dict_get(ctx, pdf_trailer(ctx, copy), PDF_NAME(Root));
-        pdf_dict_puts_drop(ctx, root, "MengsheeAppearance", pdf_graft_object(ctx, copy, pdf_dict_get(ctx, pdf_annot_obj(ctx, native), PDF_NAME(AP))));
+        pdf_dict_puts_drop(ctx, root, "MengsheeAppearance", pdf_graft_object(ctx, copy, appearance));
         buffer = fz_new_buffer(ctx, 1024);
         output = fz_new_output_with_buffer(ctx, buffer);
         pdf_write_document(ctx, copy, output, &pdf_default_write_options);
@@ -575,6 +613,7 @@ void MuPDFAnnotationProxy::notifyAddition(Okular::Annotation *annotation, int pa
     QMutexLocker lock(m_generator->userMutex());
     m_generator->clearAnnotationLists();
     auto *ctx = m_generator->m_context;
+    const bool restoring = annotation->nativeId().canConvert<RemovedPosition>();
     pdf_annot *native = nullptr;
     pdf_document *source = nullptr;
     pdf_obj *copied = nullptr;
@@ -595,19 +634,20 @@ void MuPDFAnnotationProxy::notifyAddition(Okular::Annotation *annotation, int pa
         }
         if (annotation->uniqueName().isEmpty())
             annotation->setUniqueName(QUuid::createUuid().toString(QUuid::WithoutBraces));
-        if (const auto *transfer = static_cast<const AppearanceTransfer *>(annotation->nativeData())) {
+        // A discarded undo command can free its annotation and a new object
+        // can reuse that address. Only a detached annotation owns a saved AP.
+        auto *removed = restoring ? m_removed.value(annotation) : nullptr;
+        if (const auto *transfer = static_cast<const AppearanceTransfer *>(annotation->nativeData()); transfer && !removed) {
             stream = fz_open_memory(ctx, reinterpret_cast<const unsigned char *>(transfer->pdf.constData()), transfer->pdf.size());
             source = pdf_open_document_with_stream(ctx, stream);
             copied = pdf_graft_object(ctx, m_generator->m_document, pdf_dict_getp(ctx, pdf_trailer(ctx, source), "Root/MengsheeAppearance"));
         }
-        auto *removed = m_removed.value(annotation);
         if (!removed)
             removed = copied;
         write(annotation, native, true, pdf_dict_get(ctx, removed, PDF_NAME(N)));
-        if (auto *preserved = m_removed.take(annotation)) {
-            pdf_dict_put(ctx, pdf_annot_obj(ctx, native), PDF_NAME(AP), preserved);
-            pdf_drop_obj(ctx, preserved);
-        }
+        if (restoring && removed)
+            pdf_dict_put(ctx, pdf_annot_obj(ctx, native), PDF_NAME(AP), removed);
+        pdf_drop_obj(ctx, m_removed.take(annotation));
         m_annotations.insert(annotation, pdf_keep_annot(ctx, native));
         annotation->setFlags(annotation->flags() | Okular::Annotation::ExternallyDrawn);
     }
@@ -621,7 +661,10 @@ void MuPDFAnnotationProxy::notifyAddition(Okular::Annotation *annotation, int pa
     fz_catch(ctx)
     {
         m_generator->m_editError = QString::fromUtf8(fz_caught_message(ctx));
+        return;
     }
+    if (restoring && annotation->subType() == Okular::Annotation::AStamp)
+        annotation->setNativeData(nullptr);
 }
 
 void MuPDFAnnotationProxy::notifyModification(const Okular::Annotation *annotation, int, bool appearance)
@@ -663,6 +706,12 @@ void MuPDFAnnotationProxy::notifyModification(const Okular::Annotation *annotati
 
 void MuPDFAnnotationProxy::notifyRemoval(Okular::Annotation *annotation, int)
 {
+    // Stamps (including LaTeX notes) may have no source file left. Preserve
+    // their embedded appearance across a save that replaces the PDF document.
+    if (annotation->subType() == Okular::Annotation::AStamp) {
+        if (auto appearance = annotationAppearance(annotation))
+            annotation->setNativeData(std::move(appearance));
+    }
     QMutexLocker lock(m_generator->userMutex());
     m_generator->clearAnnotationLists();
     auto *ctx = m_generator->m_context;
@@ -670,6 +719,10 @@ void MuPDFAnnotationProxy::notifyRemoval(Okular::Annotation *annotation, int)
     {
         auto *native = m_annotations.value(annotation);
         if (native) {
+            auto *array = pdf_dict_get(ctx, pdf_annot_page(ctx, native)->obj, PDF_NAME(Annots));
+            auto *object = pdf_annot_obj(ctx, native);
+            auto *popup = pdf_dict_get(ctx, object, PDF_NAME(Popup));
+            annotation->setNativeId(QVariant::fromValue(RemovedPosition{pdf_array_find(ctx, array, object), popup ? pdf_array_find(ctx, array, popup) : -1}));
             pdf_drop_obj(ctx, m_removed.take(annotation));
             m_removed.insert(annotation, pdf_keep_obj(ctx, pdf_dict_get(ctx, pdf_annot_obj(ctx, native), PDF_NAME(AP))));
             pdf_delete_annot(ctx, pdf_annot_page(ctx, native), native);
@@ -680,6 +733,78 @@ void MuPDFAnnotationProxy::notifyRemoval(Okular::Annotation *annotation, int)
     {
         m_generator->m_editError = QString::fromUtf8(fz_caught_message(ctx));
     }
+}
+
+bool MuPDFAnnotationProxy::reorderAnnotations(int page, const QList<Okular::Annotation *> &order, Okular::Annotation *inserted)
+{
+    QMutexLocker lock(m_generator->userMutex());
+    auto *ctx = m_generator->m_context;
+    auto *nativePage = m_generator->m_pages.value(page);
+    if (!nativePage)
+        return false;
+
+    QSet<pdf_obj *> remaining;
+    QList<pdf_obj *> objects;
+    pdf_obj *reordered = nullptr;
+    fz_var(reordered);
+    fz_try(ctx)
+    {
+        for (const auto *annotation : order) {
+            auto *native = m_annotations.value(annotation);
+            if (!native || pdf_annot_page(ctx, native) != nativePage)
+                fz_throw(ctx, FZ_ERROR_ARGUMENT, "Annotation is not on this page");
+            auto *object = pdf_annot_obj(ctx, native);
+            objects.append(object);
+            remaining.insert(pdf_resolve_indirect(ctx, object));
+        }
+
+        // Only permute the entries owned by the annotation model. Links, form
+        // widgets, popups and unsupported annotations keep their original slots.
+        auto *annots = pdf_dict_get(ctx, nativePage->obj, PDF_NAME(Annots));
+        reordered = pdf_copy_array(ctx, annots);
+        if (inserted) {
+            const int index = order.indexOf(inserted);
+            if (index < 0)
+                fz_throw(ctx, FZ_ERROR_ARGUMENT, "Missing inserted annotation");
+            // Undo restores the exact PDF slot. For a new item, insert after
+            // its lower neighbour so existing annotations never cross a link.
+            RemovedPosition position;
+            if (inserted->nativeId().canConvert<RemovedPosition>())
+                position = inserted->nativeId().value<RemovedPosition>();
+            else if (index > 0)
+                position.index = pdf_array_find(ctx, reordered, objects.at(index - 1)) + 1;
+            insertAtPosition(ctx, reordered, objects.at(index), position);
+        }
+        int next = 0;
+        for (int i = 0; i < pdf_array_len(ctx, reordered); ++i) {
+            auto *object = pdf_array_get(ctx, reordered, i);
+            if (remaining.remove(pdf_resolve_indirect(ctx, object))) {
+                if (object != objects.at(next))
+                    pdf_array_put(ctx, reordered, i, objects.at(next));
+                ++next;
+            }
+        }
+        if (next != objects.size())
+            fz_throw(ctx, FZ_ERROR_ARGUMENT, "Inconsistent page annotation list");
+
+        pdf_dict_put(ctx, nativePage->obj, PDF_NAME(Annots), reordered);
+        // Rendering and flattening read /Annots, while printing and later edits
+        // also traverse MuPDF's cached linked list. Preserve the existing APs.
+        pdf_sync_annots(ctx, nativePage);
+        if (inserted)
+            inserted->setNativeId({});
+        m_generator->clearAnnotationLists();
+    }
+    fz_always(ctx)
+    {
+        pdf_drop_obj(ctx, reordered);
+    }
+    fz_catch(ctx)
+    {
+        m_generator->reportAnnotationError(QString::fromUtf8(fz_caught_message(ctx)));
+        return false;
+    }
+    return true;
 }
 
 void MuPDFAnnotationProxy::preparePageRotation(Okular::Page *page, bool followPage)

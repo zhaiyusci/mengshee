@@ -8,6 +8,7 @@
 #include "core/latexnotegeometry.h"
 #include "core/page.h"
 #include "core/page_p.h"
+#include "part/annotationpopup.h"
 #include "part/part.h"
 #include "settings.h"
 #include <KActionCollection>
@@ -15,6 +16,7 @@
 #include <QAbstractScrollArea>
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QCompleter>
 #include <QDialog>
 #include <QDir>
@@ -24,6 +26,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMimeDatabase>
 #include <QPageSize>
 #include <QPainter>
@@ -85,6 +88,7 @@ int runEditorFixture(const QString &directory, bool interactive)
     const QJsonObject settings {{QStringLiteral("paddingPt"), 3}, {QStringLiteral("layoutWidthPt"), 126},
                                 {QStringLiteral("fontSize"), input.value(QStringLiteral("fontSizePoints"))}, {QStringLiteral("borderWidthPt"), 0},
                                 {QStringLiteral("bodyFont"), typography.value(QStringLiteral("bodyFont"))},
+                                {QStringLiteral("mathFont"), typography.value(QStringLiteral("mathFont"))},
                                 {QStringLiteral("lineSpacing"), typography.value(QStringLiteral("lineSpacing"))},
                                 {QStringLiteral("color"), QStringLiteral("#000000")}, {QStringLiteral("borderColor"), QStringLiteral("#000000")},
                                 {QStringLiteral("fillColor"), QString()}};
@@ -388,9 +392,11 @@ private Q_SLOTS:
             if (!dialog)
                 return;
             auto *font = dialog->findChild<QLineEdit *>(QStringLiteral("latexBodyFont"));
+            auto *math = dialog->findChild<QComboBox *>(QStringLiteral("latexMathFont"));
             auto *size = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("latexFontSize"));
             auto *spacing = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("latexLineSpacing"));
-            if (!font || !font->completer() || !size || !spacing || !font->text().isEmpty() || size->value() != 10.0 || spacing->value() != 1.2) {
+            if (!font || !font->completer() || !math || math->currentText() != QStringLiteral("New Computer Modern")
+                || !size || !spacing || !font->text().isEmpty() || size->value() != 10.0 || spacing->value() != 1.2) {
                 dialog->reject();
                 return;
             }
@@ -399,6 +405,7 @@ private Q_SLOTS:
             styleEdited = completer->currentCompletion() == QStringLiteral("Times New Roman, sans-serif");
             font->setText(QStringLiteral("\"Times New Roman\"， '宋体', , serif"));
             size->setValue(16.5);
+            math->setCurrentText(QStringLiteral("STIX Two Math"));
             spacing->setValue(1.45);
             dialog->accept();
         });
@@ -406,6 +413,7 @@ private Q_SLOTS:
         QVERIFY(styleEdited);
         Okular::Settings::self()->config()->reparseConfiguration();
         QCOMPARE(tool.readEntry(QStringLiteral("latexBodyFont"), QString()), fontList);
+        QCOMPARE(tool.readEntry(QStringLiteral("latexMathFont"), QString()), QStringLiteral("mathjax-stix2"));
         QCOMPARE(tool.readEntry(QStringLiteral("latexFontSize"), -1.0), 16.5);
         QCOMPARE(tool.readEntry(QStringLiteral("latexLineSpacing"), -1.0), 1.45);
         dismissDialog.start(20);
@@ -423,11 +431,13 @@ private Q_SLOTS:
         QCOMPARE(note->latexLayoutWidth(), 120.0);
         const auto typography = editableState.value(QStringLiteral("settings")).toObject();
         QCOMPARE(typography.value(QStringLiteral("bodyFont")).toString(), fontList);
+        QCOMPARE(typography.value(QStringLiteral("mathFont")).toString(), QStringLiteral("mathjax-stix2"));
         QCOMPARE(typography.value(QStringLiteral("lineSpacing")).toDouble(), 1.45);
         QCOMPARE(note->latexFontSize(), 16.5);
 
         // Editing the note again must ignore later changes to the tool defaults.
         tool.writeEntry(QStringLiteral("latexBodyFont"), QStringLiteral("Arial"));
+        tool.writeEntry(QStringLiteral("latexMathFont"), QStringLiteral("mathjax-fira"));
         tool.writeEntry(QStringLiteral("latexFontSize"), 24.0);
         tool.writeEntry(QStringLiteral("latexLineSpacing"), 2.0);
         const auto previousAppearance = note->latexAppearancePdfFileName();
@@ -469,6 +479,7 @@ private Q_SLOTS:
         QVERIFY(!unexpectedDialog);
         const auto legacySettings = QJsonDocument::fromJson(legacy->latexEditorData().toUtf8()).object().value(QStringLiteral("settings")).toObject();
         QVERIFY(!legacySettings.contains(QStringLiteral("bodyFont")));
+        QVERIFY(!legacySettings.contains(QStringLiteral("mathFont")));
         QVERIFY(!legacySettings.contains(QStringLiteral("lineSpacing")));
         QCOMPARE(legacy->latexFontSize(), 10.0);
     }
@@ -641,6 +652,136 @@ private Q_SLOTS:
             }
         }
         QVERIFY(fractionVisible);
+    }
+
+    void mathJaxAppearanceUsesSelectedMathFont()
+    {
+        if (qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 and MENGSHEE_LATEX_ENGINE=mathjax with the Tauri editor available");
+        QCOMPARE(qEnvironmentVariable("MENGSHEE_LATEX_ENGINE"), QStringLiteral("mathjax"));
+
+        // A default-only SDK deployment still preserves the selected font in
+        // the editable model. Compare the actual glyphs in the PDF instead.
+        const QString source = QStringLiteral("\\[Ax^2 + \\sqrt{y} = \\alpha\\]");
+        QList<QImage> images;
+        for (const QString &font : {QString(), QStringLiteral("mathjax-newcm"), QStringLiteral("mathjax-fira")}) {
+            QJsonObject settings;
+            if (!font.isEmpty())
+                settings.insert(QStringLiteral("mathFont"), font);
+            const QString editorData = QString::fromUtf8(QJsonDocument(QJsonObject {{QStringLiteral("settings"), settings}}).toJson(QJsonDocument::Compact));
+            const auto rendered = LatexNoteUtils::renderAppearancePdf(source, Qt::black, 240.0, 18.0, editorData);
+            QVERIFY2(rendered.ok && rendered.errorMessage.isEmpty(), qPrintable(rendered.errorMessage));
+            Okular::Document appearance(nullptr);
+            QCOMPARE(appearance.openDocument(rendered.pdfFileName, QUrl::fromLocalFile(rendered.pdfFileName), QMimeDatabase().mimeTypeForFile(rendered.pdfFileName)),
+                     Okular::Document::OpenSuccess);
+            QCOMPARE(appearance.pages(), 1u);
+            QString error;
+            images.append(appearance.renderToImage(0, 144, false, &error));
+            QVERIFY2(!images.last().isNull(), qPrintable(error));
+        }
+        QCOMPARE(images.at(0), images.at(1));
+        QVERIFY2(images.at(0) != images.at(2), "Fira Math was rendered with the default math font");
+    }
+
+    void mathFontInNoteAppearance_data()
+    {
+        QTest::addColumn<bool>("sourceOnly");
+        QTest::newRow("vulgar") << false;
+        QTest::newRow("legacy-source") << true;
+    }
+
+    void mathFontInNoteAppearance()
+    {
+        if (qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") != 1)
+            QSKIP("Set MENGSHEE_TEST_MATHJAX=1 to exercise the Vulgar renderer");
+        QFETCH(bool, sourceOnly);
+        Okular::Document document(nullptr);
+        QVERIFY(openFixture(document, QSizeF(72, 72), 0));
+        auto *note = new Okular::StampAnnotation;
+        note->setOkularLatex(true);
+        note->setLatexNoteType(Okular::Annotation::LatexNotePlain);
+        note->setStampIconName(QStringLiteral("latex-notes"));
+        note->setContents(editorFixtureSource);
+        note->setLatexLayoutWidth(360.0);
+        note->setLatexFontSize(16.0);
+        note->setLatexPadding(0.0);
+        note->setLatexTextColor(Qt::black);
+        note->style().setWidth(0);
+        auto rich = QJsonDocument::fromJson(editorFixtureDocument.toUtf8()).object();
+        QJsonObject typography {{QStringLiteral("mathFont"), QStringLiteral("mathjax-stix2")}, {QStringLiteral("bodyFont"), QStringLiteral("Arial")},
+                                {QStringLiteral("bodyPt"), 16.0}, {QStringLiteral("mathPt"), 22.0}};
+        if (!sourceOnly) {
+            // An older copy in settings must not mask the document's actual font.
+            rich.insert(QStringLiteral("typography"), typography);
+            const QJsonObject settings {{QStringLiteral("mathFont"), QStringLiteral("mathjax-newcm")}, {QStringLiteral("lineSpacing"), 1.5}};
+            const QJsonObject model {{QStringLiteral("document"), QString::fromUtf8(QJsonDocument(rich).toJson(QJsonDocument::Compact))},
+                                     {QStringLiteral("settings"), settings}};
+            note->setLatexEditorData(QString::fromUtf8(QJsonDocument(model).toJson(QJsonDocument::Compact)));
+        }
+        const auto previous = note->latexEditorData();
+        const auto rendered = LatexNoteUtils::renderAppearancePdf(note->contents(), Qt::black, 360, 16, previous);
+        QVERIFY2(rendered.ok && rendered.errorMessage.isEmpty(), qPrintable(rendered.errorMessage));
+        note->setLatexAppearancePdfFileName(rendered.pdfFileName);
+        note->setBoundingRectangle(Okular::AnnotationFrame::withLocalSize({0.1, 0.1, 0.7, 0.3}, document.pageSizeInPoints(0), 0, rendered.pdfSizePoints));
+        document.addPageAnnotation(0, note);
+        const QImage before = document.renderToImage(0, 144, true);
+        QVERIFY(!before.isNull());
+
+        AnnotationPopup popup(&document, AnnotationPopup::SingleAnnotationMode);
+        popup.addAnnotation(note, 0);
+        QMenu menu;
+        popup.addActionsToMenu(&menu);
+        QAction *properties = nullptr;
+        for (QAction *action : menu.actions()) {
+            if (action->text().remove(QLatin1Char('&')) == QLatin1String("Properties"))
+                properties = action;
+        }
+        QVERIFY(properties);
+        bool applied = false;
+        QTimer::singleShot(0, &menu, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto closeDialog = qScopeGuard([dialog] { dialog->reject(); });
+            auto *math = dialog->findChild<QComboBox *>(QStringLiteral("latexMathFont"));
+            QVERIFY(math);
+            QCOMPARE(math->currentText(), sourceOnly ? QStringLiteral("New Computer Modern") : QStringLiteral("STIX Two Math"));
+            math->setCurrentText(QStringLiteral("Fira Math"));
+            applied = QMetaObject::invokeMethod(dialog, "slotapply", Qt::DirectConnection);
+        });
+        properties->trigger();
+        QVERIFY(applied);
+        QTRY_VERIFY_WITH_TIMEOUT(note->latexAppearancePdfFileName() != rendered.pdfFileName, 30000);
+        QCOMPARE(note->contents(), editorFixtureSource);
+        QCOMPARE(note->latexLayoutWidth(), 360.0);
+        const auto edited = note->latexEditorData();
+        const auto stored = QJsonDocument::fromJson(edited.toUtf8()).object();
+        const auto settings = stored.value(QStringLiteral("settings")).toObject();
+        QCOMPARE(settings.value(QStringLiteral("mathFont")).toString(), QStringLiteral("mathjax-fira"));
+        if (sourceOnly) {
+            QVERIFY(!stored.contains(QStringLiteral("document")));
+        } else {
+            QCOMPARE(settings.value(QStringLiteral("lineSpacing")).toDouble(), 1.5);
+            typography.insert(QStringLiteral("mathFont"), QStringLiteral("mathjax-fira"));
+            rich.insert(QStringLiteral("typography"), typography);
+            QCOMPARE(QJsonDocument::fromJson(stored.value(QStringLiteral("document")).toString().toUtf8()).object(), rich);
+        }
+        const QImage after = document.renderToImage(0, 144, true);
+        QVERIFY(!after.isNull() && before != after);
+        document.undo();
+        QCOMPARE(note->latexEditorData(), previous);
+        QCOMPARE(document.renderToImage(0, 144, true), before);
+        document.redo();
+        QCOMPARE(note->latexEditorData(), edited);
+        QCOMPARE(document.renderToImage(0, 144, true), after);
+
+        const QString saved = m_directory.filePath(QStringLiteral("math-font-%1.pdf").arg(sourceOnly));
+        QString error;
+        QVERIFY2(document.saveChanges(saved, &error), qPrintable(error));
+        Okular::Document reopened(nullptr);
+        QCOMPARE(reopened.openDocument(saved, QUrl::fromLocalFile(saved), QMimeDatabase().mimeTypeForFile(saved)), Okular::Document::OpenSuccess);
+        QCOMPARE(reopened.page(0)->annotations().size(), 1);
+        QCOMPARE(reopened.page(0)->annotations().first()->latexEditorData(), edited);
+        QCOMPARE(reopened.renderToImage(0, 144, true), after);
     }
 
     void mathJaxBlockStyleUsesInnerPdfWidth()
