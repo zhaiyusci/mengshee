@@ -168,13 +168,15 @@ the shared document model in `core/`; and PDF backend integration in
 ### Experimental LaTeX visual editor on Windows
 
 Run `mengshee.exe --latex-engine mathjax` and create or open a LaTeX note. The
-Tauri window uses the Vulgar SDK content block editor for text, formulas,
-width, padding, and borders. The SDK block renderer uses the editor's height
-measurement for PDF output. The SDK print renderer falls back to literal
-source for unsupported formulas. Saving stores the editable document and PDF
-appearance in the annotation. Existing visual notes keep their editor when
-reopened. Windows packages can select the startup default at build time.
-[Vulgar SDK](https://github.com/zhaiyusci/vulgar-sdk)
+Tauri window uses the [Vulgar SDK](https://github.com/zhaiyusci/vulgar-sdk)
+content block editor for text, formulas, width, padding, and borders. When
+you save, Mengshee reuses the editor's layout and formula SVGs for the PDF
+appearance. The SDK block renderer handles resizing outside the editor and
+cases where the live layout would include a frame that Qt draws separately.
+Unsupported formulas appear as literal source. Each annotation stores both
+the editable document and its PDF appearance. Existing visual notes keep
+their editor when reopened. Windows packages can select the startup default
+at build time.
 
 Run `npm ci` and `npm run build` in `ai-chat` to build the Tauri helper.
 The npm lockfile pins the published Vulgar SDK package, and Tauri embeds its

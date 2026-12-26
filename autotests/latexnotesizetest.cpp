@@ -831,11 +831,15 @@ private Q_SLOTS:
         const QJsonObject settings {{QStringLiteral("paddingPt"), 3}, {QStringLiteral("borderWidthPt"), 1},
                                     {QStringLiteral("borderColor"), QStringLiteral("#ff0000")}, {QStringLiteral("fillColor"), QStringLiteral("#ffff00")}};
         const QString editorData = QString::fromUtf8(QJsonDocument(QJsonObject {{QStringLiteral("settings"), settings}}).toJson(QJsonDocument::Compact));
-        const auto appearance = LatexNoteUtils::renderAppearancePdf(QStringLiteral("\\(\\LaTeX\\)"), Qt::black, 135., 10., editorData);
+        const QString source = QStringLiteral("\\(\\LaTeX\\)");
+        const auto appearance = LatexNoteUtils::renderAppearancePdf(source, Qt::black, 135., 10., editorData);
         QVERIFY2(appearance.ok && appearance.errorMessage.isEmpty(), qPrintable(appearance.errorMessage));
-        // The SDK's 141 x 24 pt block includes 3 pt of padding on each side.
-        // The PDF appearance is just the 135 x 18 pt unpadded content.
-        QVERIFY2(qAbs(appearance.pdfSizePoints.height() - 18.) <= 1.5, qPrintable(QString::number(appearance.pdfSizePoints.height())));
+        // Vulgar's SVG editor measures this 10 pt logo at 14 pt. The 3 pt
+        // padding on each side belongs to the annotation, outside the PDF.
+        QVERIFY2(qAbs(appearance.pdfSizePoints.height() - 14.) <= 0.75, qPrintable(QString::number(appearance.pdfSizePoints.height())));
+        const auto unframed = LatexNoteUtils::renderAppearancePdf(source, Qt::black, 135., 10.);
+        QVERIFY2(unframed.ok && unframed.errorMessage.isEmpty(), qPrintable(unframed.errorMessage));
+        QCOMPARE(appearance.pdfSizePoints, unframed.pdfSizePoints);
     }
 
     void renderedFilesAreImmutable()
@@ -855,27 +859,40 @@ private Q_SLOTS:
         QCOMPARE(file.readAll(), bytes);
     }
 
-    void trailingBreakDoesNotAddHeight_data()
+    void trailingBreakHeight_data()
     {
         QTest::addColumn<double>("width");
         for (double width : {198.3, 360.0, 500.0})
             QTest::newRow(qPrintable(QString::number(width))) << width;
     }
 
-    void trailingBreakDoesNotAddHeight()
+    void trailingBreakHeight()
     {
-        if (qEnvironmentVariableIntValue("OKULAR_TEST_LATEX_ASYNC") != 1)
-            QSKIP("Set OKULAR_TEST_LATEX_ASYNC=1 to use the installed StemTeX backend");
+        const bool vulgar = qEnvironmentVariable("MENGSHEE_LATEX_ENGINE") == QStringLiteral("mathjax");
+        if (qEnvironmentVariableIntValue("OKULAR_TEST_LATEX_ASYNC") != 1 && !(vulgar && qEnvironmentVariableIntValue("MENGSHEE_TEST_MATHJAX") == 1))
+            QSKIP("Enable the installed LaTeX backend tests");
         QFETCH(double, width);
         const QString plain = QStringLiteral("about abandon abuse");
         const auto baseline = render(plain, width);
         QVERIFY2(baseline.ok && baseline.errorMessage.isEmpty(), qPrintable(baseline.errorMessage));
         QVERIFY2(!baseline.warning.isValid(), qPrintable(baseline.warningMessage));
-        for (const QString &suffix : {QStringLiteral("\\\\"), QStringLiteral("\\\\   \n"), QStringLiteral("\n  \n")}) {
+        // A final break ends the current paragraph. Vulgar preserves a
+        // space-only paragraph between two breaks at 10 pt x 1.2 leading.
+        const double blankLine = vulgar ? 12. : 0.;
+        const QPair<QString, double> cases[] = {
+            {QStringLiteral("\\\\"), 0.},
+            {QStringLiteral("\n"), 0.},
+            {QStringLiteral("\\\\   \n"), blankLine},
+            {QStringLiteral("\n  \n"), blankLine},
+        };
+        for (const auto &[suffix, extraHeight] : cases) {
             const auto result = render(plain + suffix, width);
             QVERIFY2(result.ok && result.errorMessage.isEmpty(), qPrintable(result.errorMessage));
             QVERIFY2(!result.warning.isValid(), qPrintable(result.warningMessage));
-            QCOMPARE(result.pdfSizePoints, baseline.pdfSizePoints);
+            QCOMPARE(result.pdfSizePoints.width(), baseline.pdfSizePoints.width());
+            // The two PDF page heights are stored independently as floats.
+            const double delta = result.pdfSizePoints.height() - baseline.pdfSizePoints.height();
+            QVERIFY2(qAbs(delta - extraHeight) < 0.01, qPrintable(QStringLiteral("Height delta %1 pt, expected %2 pt").arg(delta, 0, 'g', 12).arg(extraHeight)));
         }
     }
 

@@ -101,34 +101,31 @@ function innerWidth(settings) {
     return settings.layoutWidthPt - 2 * settings.paddingPt;
 }
 
-async function printLayout(renderer, document, settings, widthPt) {
+async function printLayout(renderer, document, settings, widthPt, editor) {
     try {
-        // The PDF appearance contains only the note's content. Qt draws its frame.
+        // Qt draws the frame. With zero padding the SDK treats the content
+        // width as the outer width and would include the border in the PDF.
+        if (editor && settings.layoutWidthPt <= 14400 && (settings.paddingPt > 0 || !settings.borderWidthPt)) {
+            return await editor.exportLayout({widthPt}, {background: "transparent"});
+        }
         return await renderer.block.render({...settings, document, layoutWidthPt: widthPt, paddingPt: 0, fillColor: "", borderWidthPt: 0});
     } catch {
         // The SDK block renderer rejects malformed formulas. Use the literal policy below.
     }
 
     const literal = renderer.literal ??= await createPrintRenderer(sdkOptions);
-    const output = await literal.document(document, {widthPt}, {
+    return literal.documentLayout(document, {widthPt}, {
         invalidFormula: "literal",
         background: "transparent",
         paragraphSpacing: "compact",
         lineSpacing: settings.lineSpacing,
         textColor: settings.color
     });
-    const parsed = new DOMParser().parseFromString(output, "text/html");
-    const heightPt = Number(parsed.querySelector('meta[name="vn-page-height-pt"]')?.content);
-    // The SDK measured the annotation to its content. Stock print layout may
-    // emit a blank trailing page for vertical paint overflow below that box.
-    const html = output.replace("</head>",
-        "<style>@media print { html, body { overflow-y: clip !important; overflow-x: visible !important; } }</style></head>");
-    return {html, heightPt};
 }
 
-async function print(renderer, source, document, settings, sessionId) {
+async function print(renderer, source, document, settings, sessionId, editor) {
     const widthPt = innerWidth(settings);
-    const {html, heightPt} = await printLayout(renderer, document, settings, widthPt);
+    const {html, heightPt} = await printLayout(renderer, document, settings, widthPt, editor);
     if (!inRange(heightPt, 1, 14400)) throw new Error("无法测量 LaTeX 批注的排版高度。");
     await invoke("latex_print", {
         ...sessionArgs(sessionId),
@@ -211,7 +208,7 @@ function installEditor(renderer) {
             const document = snapshot.document;
             const source = sourceFromEditor(session, document);
             const settings = settingsFromSnapshot(session, snapshot);
-            await print(renderer, source, document, settings, session.sessionId);
+            await print(renderer, source, document, settings, session.sessionId, session.editor);
         });
     }
 
